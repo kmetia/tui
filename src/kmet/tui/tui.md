@@ -1481,7 +1481,7 @@ Notes:
 ## 9. Theming
 
 All styling goes through `kmet.tui.theme`; raw ANSI escapes are banned
-outside `modules/tui/src/kmet/tui/` and `kmet.tui.terminal-escape`.
+outside `src/kmet/tui/` and `kmet.tui.terminal-escape`.
 
 ```clojure
 (theme/fg theme :primary text)     ; wraps, resets fg only (\u001b[39m)
@@ -1531,7 +1531,7 @@ nil detects.
 
 ## 10. Component catalog
 
-All under `modules/tui/src/kmet/tui/components/`, constructed via `make-*` fns (or the
+All under `src/kmet/tui/components/`, constructed via `make-*` fns (or the
 DSL tags of §2.2):
 
 | component | purpose |
@@ -1799,7 +1799,7 @@ The repository capture helpers are:
   return booleans: a bb/SCI deftest body that evaluates the subject — or any
   intermediate, including the `flush!` — keeps it in the interpreter frame
   and defeats the collection assertion.
-- New test namespaces register in `kmet.tasks.runner/all-namespaces`.
+- New test namespaces are added to the `test` task in `bb.edn`.
 
 ---
 
@@ -1823,8 +1823,9 @@ kmet.hikap.*    the toolkit-agnostic hiccup framework (core + .component
                 + .alias)
 ```
 
-`kmet.hikap.core` may require `kmet.libs.*` and `kmet.reakt.*` only;
-`kmet.tui.*` and `kmet.tk.*` build on `kmet.hikap.core` + `kmet.libs.*`.
+`kmet.hikap.core` builds on `kmet.reakt.*` only; `kmet.tui.*` builds on
+`kmet.hikap.*` and `kmet.reakt.*`. The app, its `kmet.ui.*` front end and the
+`kmet.tk` backend are consumers in the kmet-agent project.
 `kmet.tui.*` must never require `kmet.app.*`, `kmet.app.modes.*`,
 `kmet.ui.*` or `kmet.ai.*`;
 app-specific components belong in `kmet.ui.tui.*`.

@@ -1,6 +1,16 @@
-{:paths ["src" "test"]
- ;; No module edges: reakt and hikap are external pinned dependencies at
- ;; the root, and the component backend builds on them.
- :deps {babashka/fs {:mvn/version "0.5.34"}
+{:paths ["src"]
+ ;; The standalone TUI project pins its component stack; the :test alias uses
+ ;; the sibling checkouts so the suite runs against local hikap/reakt changes.
+ :deps {kmet/hikap {:git/url "https://github.com/kmetia/hikap.git"
+                    :git/sha "f9db3d61ae0d0bc9dbaee1d47158e56daecfb2c6"}
+        kmet/reakt {:git/url "https://github.com/kmetia/reakt.git"
+                    :git/sha "e1e93d384906b208b40106f6035e6186d6ba843c"}
+        babashka/fs {:mvn/version "0.5.34"}
         babashka/process {:mvn/version "0.6.25"}
-        org.jline/jline-terminal {:mvn/version "4.7.0"}}}
+        org.jline/jline-terminal {:mvn/version "4.7.0"}}
+ :aliases
+ {:test {:extra-paths ["test"]
+         :override-deps {kmet/hikap {:local/root "../hikap"}
+                         kmet/reakt {:local/root "../reakt"}}
+         ;; The standalone JVM FFI; babashka bundles it and Jolt has jolt.ffi.
+         :extra-deps {org.babashka/ffi {:mvn/version "0.1.3"}}}}}

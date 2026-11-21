@@ -1,0 +1,56 @@
+{:paths ["src" "test"]
+ :deps {kmet/hikap {:local/root "../hikap"}
+        kmet/reakt {:local/root "../reakt"}
+        org.jline/jline-terminal {:mvn/version "4.7.0"}}
+ :tasks
+ {test {:doc "Run the tui suite"
+        :task (let [run-tests (requiring-resolve 'clojure.test/run-tests)
+                    nss (or (some->> *command-line-args* (map symbol))
+                            '[kmet.tui.components.test-alt-screen-flash
+                              kmet.tui.components.test-box
+                              kmet.tui.components.test-caching-conventions
+                              kmet.tui.components.test-cancellable-loader
+                              kmet.tui.components.test-container
+                              kmet.tui.components.test-dynamic-border
+                              kmet.tui.components.test-expandable-text
+                              kmet.tui.components.test-filter-panel
+                              kmet.tui.components.test-h-stack
+                              kmet.tui.components.test-input
+                              kmet.tui.components.test-markdown
+                              kmet.tui.components.test-scroll-view
+                              kmet.tui.components.test-select-list
+                              kmet.tui.components.test-settings-list
+                              kmet.tui.components.test-spacer
+                              kmet.tui.components.test-spinner
+                              kmet.tui.components.test-stack
+                              kmet.tui.components.test-text
+                              kmet.tui.components.test-truncated-text
+                              kmet.tui.components.test-v-stack
+                              kmet.tui.test-alias
+                              kmet.tui.test-border
+                              kmet.tui.test-clipboard
+                              kmet.tui.test-compute
+                              kmet.tui.test-core
+                              kmet.tui.test-dispose
+                              kmet.tui.test-frame
+                              kmet.tui.test-fuzzy
+                              kmet.tui.test-hiccup
+                              kmet.tui.test-highlight
+                              kmet.tui.test-markdown
+                              kmet.tui.test-negotiation
+                              kmet.tui.test-overlay
+                              kmet.tui.test-protocols
+                              kmet.tui.test-reakt-integration
+                              kmet.tui.test-terminal
+                              kmet.tui.test-terminal-image
+                              kmet.tui.test-terminal-jline
+                              kmet.tui.test-terminal-native
+                              kmet.tui.test-terminal-native-win
+                              kmet.tui.test-terminal-response
+                              kmet.tui.test-timers
+                              kmet.tui.test-utils
+                              kmet.tui.test-wake])]
+                (doseq [ns-sym nss] (require ns-sym))
+                (let [{:keys [fail error]} (apply run-tests nss)]
+                  (when (pos? (+ fail error))
+                    (System/exit 1))))}}}

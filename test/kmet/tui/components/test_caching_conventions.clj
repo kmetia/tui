@@ -32,43 +32,18 @@
    "Container"                  :transparent-parent
    "HStack"                     :transparent-parent
    "VStack"                     :transparent-parent
-   "ChatHistoryComponent"       :transparent-parent
    "ScrollView"                 :transparent-parent
-   "SelectorDialog"    :transparent-parent
-   "InputDialog"       :transparent-parent
    "FilterPanel"                :transparent-parent
-   "AuthMethodSelector"         :transparent-parent
-   "LoginDialog"                :transparent-parent
-   ;; delegates to a DSL root whose body tracks the status text atom
-   "StatusLine"                 :transparent-parent
-   ;; delegates to a DSL root whose body tracks the screen state atom
-   "GroupedSelector"            :transparent-parent
-   ;; transparent delegate over foreign dialog closures — nothing the
-   ;; deref tracker could see; lifetime owned by ui-custom's bookkeeping
-   "CustomDialogAdapter"        :transparent-parent
-   ;; transparent delegate over a submenu child (select/theme menus) — the
-   ;; child owns its render cache and invalidates independently
-   "ThemeSubmenu"               :transparent-parent
    "Spinner"                    :time-animated
-   "StatusIndicator"            :time-animated
-   "RetryStatusIndicator"       :time-animated
-   "CompactionStatusIndicator"  :time-animated
-   "BranchSummaryStatusIndicator" :time-animated
    "AltScreenFlashContainer"    :time-animated
    "CancellableLoader"          :time-animated
    "Input"                      :focused-input
    "Editor"                     :focused-input
-   "DynamicBorder"              :stateless-ephemeral
-   "TreeLabelArea"               :transparent-parent
-   "BashExecutionComponent"     :transparent-parent})
+   "DynamicBorder"              :stateless-ephemeral})
 
 (def ^:private component-dirs
-  "Every tree that defines a render-bearing component: the framework's own
-   components, the app UI's (the `ui` module's subtree, which landing 5i moved
-   the last pieces into) and the Tk skeleton's."
-  ["modules/tui/src/kmet/tui/components"
-   "modules/app/src/kmet/ui/tui"
-   "../tk/src/kmet/gui_sample"])
+  "The framework's own render-bearing components."
+  ["src/kmet/tui/components"])
 
 ;; ─── Top-level form splitting (paren-balanced, strings/comments skipped) ──
 
@@ -143,11 +118,11 @@
        :fields fields})))
 
 (def ^:private expected-component-count
-  "Total number of render-bearing components across component-dirs. Bumped
+  "Total number of render-bearing components under component-dirs. Bumped
    when components are added or removed; a mismatch means the scan below
    silently lost forms (a scanner regression), so the convention checks
    would otherwise pass vacuously."
-  51)
+  21)
 
 (deftest caching-conventions
   (let [checked (atom [])]

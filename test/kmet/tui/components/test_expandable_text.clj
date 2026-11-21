@@ -4,10 +4,10 @@
             [kmet.tui.components.expandable-text :as et]
             [kmet.hikap.component :as component]
             [kmet.tui.protocols :as protocols]
-            [kmet.test-utils :as tu]))
+            [kmet.tui.utils :as u]))
 
 (defn- render-plain [c width]
-  (mapv tu/strip-ansi (core/render c width)))
+  (mapv u/strip-ansi-codes (core/render c width)))
 
 (t/deftest test-collapsed-by-default
   (let [c (et/make-expandable-text (fn [] "collapsed") (fn [] "expanded"))]

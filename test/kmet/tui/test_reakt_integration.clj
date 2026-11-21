@@ -12,8 +12,13 @@
             [kmet.tui.protocols :as protocols]
             [kmet.tui.hikap :as hicc]
             [kmet.hikap.component :as component :refer [with-let]]
-            [kmet.reakt.core :as r]
-            [kmet.test-utils :as tu]))
+            [kmet.reakt.core :as r]))
+
+(defmacro ^:private with-captured-err
+  "Evaluate BODY with *err* captured and discarded."
+  [& body]
+  `(binding [*err* (java.io.StringWriter.)]
+     ~@body))
 
 (defn- rd
   "Tracked deref for reaction bodies under test."
@@ -363,7 +368,7 @@
     (r/watch-ref rx :good (fn [_ _ _o n] (swap! good conj n)))
     ;; The failing watcher prints to stderr — suppress it (hosts without
     ;; per-var output capture, e.g. jolt, would leak it).
-    (tu/with-captured-err
+    (with-captured-err
       (t/is (= 1 (reset! a 1))
             "mutator never sees the watcher failure")
       (r/flush!))
@@ -792,7 +797,7 @@
       (component/register-cleanup! 'bad #(throw (ex-info "cleanup boom" {}))))
     ;; The throwing cleanup prints to stderr — suppress it (hosts without
     ;; per-var output capture, e.g. jolt, would leak it).
-    (tu/with-captured-err
+    (with-captured-err
       (component/destroy-store! store))
     (t/is (= [:good] @log) "throwing cleanup doesn't block the rest")))
 

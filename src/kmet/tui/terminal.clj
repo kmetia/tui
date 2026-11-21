@@ -11,7 +11,7 @@
    neither OS loads the other's FFI surface:
 
    - kmet.tui.terminal-jline       — Babashka/JVM: JLine (bb bundles 4.4.7;
-     the JVM uses the pin in modules/tui/deps.edn).
+     the JVM uses the pin in deps.edn).
    - kmet.tui.terminal-native-unix — Jolt/Unix: termios + poll(2) over
      jolt.ffi.
    - kmet.tui.terminal-native-win  — Jolt/Windows: the kernel32 console
