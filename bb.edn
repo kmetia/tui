@@ -27,21 +27,25 @@
                               kmet.tui.components.test-truncated-text
                               kmet.tui.components.test-v-stack
                               kmet.tui.test-alias
+                              kmet.tui.test-autocomplete
                               kmet.tui.test-border
                               kmet.tui.test-clipboard
                               kmet.tui.test-compute
                               kmet.tui.test-core
                               kmet.tui.test-dispose
+                              kmet.tui.test-editing
                               kmet.tui.test-frame
                               kmet.tui.test-fuzzy
                               kmet.tui.test-hiccup
                               kmet.tui.test-highlight
+                              kmet.tui.test-keys
                               kmet.tui.test-markdown
                               kmet.tui.test-negotiation
                               kmet.tui.test-overlay
                               kmet.tui.test-protocols
                               kmet.tui.test-reakt-integration
                               kmet.tui.test-terminal
+                              kmet.tui.test-terminal-escape
                               kmet.tui.test-terminal-image
                               kmet.tui.test-terminal-jline
                               kmet.tui.test-terminal-native
