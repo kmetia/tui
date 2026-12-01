@@ -3,11 +3,25 @@
    implementing kmet.tui.protocols/IComponent, wiring in track! cache
    invalidation and track-watch teardown.
 
-   The compiled expansion depends on kmet.hikap.component
-   (invalidate-cache and watch teardown), so this namespace requires it;
-   the runtime macros/vars — track!/with-let, stores, the frame-scheduler
+   The generated methods call the wrapper vars below, which delegate to
+   kmet.hikap.component (invalidate-cache and watch teardown); the wrappers
+   live here so an extension that refers the macro needs only this
+   namespace, not the hikap implementation. This namespace also requires
+   kmet.tui.protocols, because the expansion implements its IComponent.
+   The runtime macros/vars — track!/with-let, stores, the frame-scheduler
    hook, the track-watch registry — are required directly by their users."
-  (:require [kmet.hikap.component]))
+  (:require [kmet.hikap.component]
+            [kmet.tui.protocols]))
+
+(defn invalidate-cache
+  "The hikap cache clear the generated invalidate method calls."
+  [component]
+  (kmet.hikap.component/invalidate-cache component))
+
+(defn remove-track-watches!
+  "The hikap watch teardown the generated dispose method calls."
+  [component]
+  (kmet.hikap.component/remove-track-watches! component))
 
 ;; ═══════════════════════════════════════════════════════════════════════════
 ;; defcomponent — record + IComponent boilerplate
@@ -34,7 +48,7 @@
    reactive watches make it redundant, but explicit invalidation must stay
    correct)."
   []
-  '(invalidate [this] (kmet.hikap.component/invalidate-cache this)))
+  '(invalidate [this] (kmet.tui.macros/invalidate-cache this)))
 
 (defn- prepend-cache-clear
   "Prepend the track! cache clear to a custom invalidate method body, using
@@ -44,7 +58,7 @@
   (let [[_ args & body] invalidate-form
         this-arg (first args)]
     (list* 'invalidate args
-           (list 'kmet.hikap.component/invalidate-cache this-arg)
+           (list 'kmet.tui.macros/invalidate-cache this-arg)
            body)))
 
 (defn- body-method
@@ -59,7 +73,7 @@
   (let [[_ args & body] dispose-form
         this-arg (first args)]
     (list* 'dispose args
-           (list 'kmet.hikap.component/remove-track-watches! this-arg)
+           (list 'kmet.tui.macros/remove-track-watches! this-arg)
            body)))
 
 (defmacro defcomponent
@@ -106,7 +120,7 @@
           dispose (if custom-dispose
                     (prepend-dispose-cleanup custom-dispose)
                     '(dispose [_this]
-                              (kmet.hikap.component/remove-track-watches! _this)))
+                              (kmet.tui.macros/remove-track-watches! _this)))
           custom-invalidate (body-method body 'invalidate)
           invalidate (cond
                        custom-invalidate (if track?
