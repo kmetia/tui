@@ -1,7 +1,7 @@
 {:paths ["src" "test"]
  :deps {kmet/hikap {:local/root "../hikap"}
         kmet/reakt {:local/root "../reakt"}
-        org.jline/jline-terminal {:mvn/version "4.7.0"}}
+        org.jline/jline-terminal {:mvn/version "4.7.1"}}
  :tasks
  {test {:doc "Run the tui suite"
         :task (let [run-tests (requiring-resolve 'clojure.test/run-tests)

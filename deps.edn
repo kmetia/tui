@@ -6,8 +6,8 @@
         kmet/reakt {:git/url "https://github.com/kmetia/reakt.git"
                     :git/sha "e1e93d384906b208b40106f6035e6186d6ba843c"}
         babashka/fs {:mvn/version "0.5.34"}
-        babashka/process {:mvn/version "0.6.25"}
-        org.jline/jline-terminal {:mvn/version "4.7.0"}}
+        babashka/process {:mvn/version "0.6.26"}
+        org.jline/jline-terminal {:mvn/version "4.7.1"}}
  :aliases
  {:test {:extra-paths ["test"]
          :override-deps {kmet/hikap {:local/root "../hikap"}
