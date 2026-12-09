@@ -772,6 +772,158 @@
     (continuation-line? stack indent) (handle-continuation i stack line)
     :else (handle-paragraph i result stack line)))
 
+(defn- escaped-at?
+  "True when the character at IDX in LINE is preceded by an odd number of
+   backslashes — Markdown escapes it, so a `<!--` there is literal text."
+  [line idx]
+  (loop [i (dec idx)
+         n 0]
+    (if (and (>= i 0) (= \\ (nth line i)))
+      (recur (dec i) (inc n))
+      (odd? n))))
+
+(defn- next-unescaped
+  "Index of TARGET in LINE at or after FROM whose first character is not
+   backslash-escaped, or nil."
+  [line target from]
+  (loop [idx (str/index-of line target from)]
+    (if (and idx (escaped-at? line idx))
+      (recur (str/index-of line target (inc idx)))
+      idx)))
+
+(defn- strip-line-comments
+  "Remove HTML comments from one non-fenced LINE, continuing IN-COMMENT? from
+   the previous line (pi: HTML_COMMENT_REGEX). Returns
+   {:line :in-comment? :comment?}; :comment? is true when the line held (or
+   continued) comment text, so the caller can drop a comment-only line. When
+   a comment follows text ending in whitespace, or starts the line, the
+   whitespace after it is dropped too, so \"a <!-- c --> b\" renders as
+   \"a b\" (pi's dropLeadingSpace). An unclosed comment runs to the end of
+   the line; the caller carries the state."
+  [line in-comment?]
+  (let [n (count line)
+        sb (StringBuilder.)]
+    (loop [i 0
+           in? in-comment?
+           comment? in-comment?]
+      (if (>= i n)
+        {:line (str sb) :in-comment? in? :comment? comment?}
+        (if in?
+          (if-let [end (str/index-of line "-->" i)]
+            (let [after (+ end 3)
+                  prev (str sb)
+                  drop? (or (zero? (count prev))
+                            (str/ends-with? prev " ")
+                            (str/ends-with? prev "\t"))
+                  next-i (if drop?
+                           (loop [j after]
+                             (if (and (< j n)
+                                      (let [c (nth line j)]
+                                        (or (= c \space) (= c \tab))))
+                               (recur (inc j))
+                               j))
+                           after)]
+              (recur next-i false true))
+            {:line (str sb) :in-comment? true :comment? true})
+          (let [start (next-unescaped line "<!--" i)
+                tick (next-unescaped line "`" i)]
+            (cond
+              ;; an inline code span is literal: a comment opener inside it
+              ;; is not a comment (fenced code is handled by the caller)
+              (and tick (or (nil? start) (< tick start)))
+              (if-let [end (next-unescaped line "`" (inc tick))]
+                (do (.append sb ^String (subs line i (inc end)))
+                    (recur (inc end) false comment?))
+                (do (.append sb (nth line i))
+                    (recur (inc i) false comment?)))
+
+              start
+              (do (.append sb ^String (subs line i start))
+                  (recur (+ start 4) true true))
+
+              :else
+              (do (.append sb ^String (subs line i))
+                  {:line (str sb) :in-comment? false :comment? comment?}))))))))
+
+(defn- quote-depth
+  "Number of blockquote markers starting LINE — 0 outside a quote."
+  [line]
+  (let [prefix (or (re-find #"^(?:\s*>\s*)*" line) "")]
+    (count (filter #(= \> %) prefix))))
+
+(defn- blank-content?
+  "True when LINE holds only whitespace once its blockquote markers are
+   removed — what a comment-only quote line leaves behind."
+  [line]
+  (str/blank? (str/replace line #"^(?:\s*>\s*)*" "")))
+
+(defn- container-blank?
+  "True when LINE is blank content at blockquote DEPTH (markers aside)."
+  [line depth]
+  (and (= depth (quote-depth line)) (blank-content? line)))
+
+(defn- strip-html-comments
+  "Remove HTML comments from markdown source before tokenizing (pi:
+   stripHtmlComments / removeHtmlCommentBlocks). Fenced code is untouched;
+   an unclosed comment runs to the end of input. A comment-only block drops
+   one adjacent blank line in the same container (a quote line counts as
+   blank content) at a document boundary or between blank lines, so it
+   leaves no gap. Returns {:lines cleaned-lines :in-comment?} so the
+   incremental renderer can tell whether a cut would split an open comment."
+  [text]
+  (let [{:keys [entries in-comment?]}
+        (loop [lines (str/split-lines (or text ""))
+               in-comment? false
+               fenced? false
+               out []]
+          (if (empty? lines)
+            {:entries out :in-comment? in-comment?}
+            (let [line (first lines)
+                  trimmed (str/trim line)]
+              (if fenced?
+                (recur (rest lines) false
+                       (not (re-matches code-fence-re trimmed))
+                       (conj out [line false]))
+                (let [{:keys [line in-comment? comment?]}
+                      (strip-line-comments line in-comment?)
+                      fenced-now? (and (not in-comment?)
+                                       (re-matches code-fence-re (str/trim line)))]
+                  (recur (rest lines) in-comment? fenced-now?
+                         (conj out [line (and comment? (blank-content? line))])))))))
+        cleaned
+        (loop [entries entries out []]
+          (if (empty? entries)
+            out
+            (let [[line comment-only?] (first entries)]
+              (if comment-only?
+                (let [depth (quote-depth line)
+                      rest-entries (drop-while (fn [[_ only?]] only?) (rest entries))
+                      next-line (first (first rest-entries))
+                      prev-blank? (or (empty? out) (container-blank? (peek out) depth))
+                      next-blank? (or (empty? rest-entries)
+                                      (container-blank? next-line depth))]
+                  (cond
+                    (not (and prev-blank? next-blank?))
+                    (recur rest-entries out)
+
+                    (seq out)
+                    (recur rest-entries (pop out))
+
+                    (seq rest-entries)
+                    (recur (rest rest-entries) out)
+
+                    :else
+                    (recur rest-entries out)))
+                (recur (rest entries) (conj out line))))))]
+    {:lines cleaned :in-comment? in-comment?}))
+
+(defn html-comment-open?
+  "True when TEXT ends inside an HTML comment (outside fenced code). The
+   incremental renderer uses it to reject a stable-prefix cut inside a
+   comment: parsing the tail separately would lose the open-comment state."
+  [text]
+  (:in-comment? (strip-html-comments text)))
+
 (defn parse
   "Parse Markdown TEXT into a vector of block tokens (the AST).
 
@@ -800,7 +952,7 @@
    Inline tokens are produced by parse-inline: :text/:strong/:em/:del/:code/:link.
    All tokens are plain data — no ANSI styling, no terminal-width dependence."
   [text]
-  (let [lines (str/split-lines (or text ""))
+  (let [lines (:lines (strip-html-comments text))
         result (volatile! (transient []))
         code-state (volatile! nil)
         stack (volatile! [])

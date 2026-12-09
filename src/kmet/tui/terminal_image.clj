@@ -14,36 +14,63 @@
 (defn get-cell-dimensions [] @cell-dims)
 (defn set-cell-dimensions! [dims] (reset! cell-dims dims))
 
-(defn detect-capabilities
-  []
-  (let [term-program (some-> (System/getenv "TERM_PROGRAM") str/lower-case)
-        term (some-> (System/getenv "TERM") str/lower-case)
-        color-term (some-> (System/getenv "COLORTERM") str/lower-case)
-        has-truecolor (or (= color-term "truecolor") (= color-term "24bit"))]
+(defn- true-color-override
+  "KMET_TRUE_COLOR=1/0 overrides capability detection (pi: PI_TRUE_COLOR)."
+  [env]
+  (let [v (env "KMET_TRUE_COLOR")]
     (cond
-      (or (System/getenv "TMUX") (str/starts-with? (or term "") "tmux")
-          (str/starts-with? (or term "") "screen"))
-      {:images nil :true-color has-truecolor :hyperlinks false}
-      (or (System/getenv "KITTY_WINDOW_ID") (= term-program "kitty"))
-      {:images :kitty :true-color true :hyperlinks true}
-      (or (System/getenv "WEZTERM_PANE") (= term-program "wezterm"))
-      {:images :kitty :true-color true :hyperlinks true}
-      (or (System/getenv "GHOSTTY_RESOURCES_DIR") (= term-program "ghostty")
-          (str/includes? (or term "") "ghostty"))
-      {:images :kitty :true-color true :hyperlinks true}
-      (or (System/getenv "ITERM_SESSION_ID") (= term-program "iterm.app"))
-      {:images :kitty :true-color true :hyperlinks true}
-      (or (= term-program "warpterminal") (System/getenv "WARP_SESSION_ID")
-          (System/getenv "WARP_TERMINAL_SESSION_UUID"))
-      {:images :kitty :true-color true :hyperlinks true}
-      (System/getenv "WT_SESSION")
-      {:images nil :true-color true :hyperlinks true}
-      (= term-program "vscode")
-      {:images nil :true-color true :hyperlinks true}
-      (= term-program "alacritty")
-      {:images nil :true-color true :hyperlinks true}
-      :else
-      {:images nil :true-color has-truecolor :hyperlinks false})))
+      (= v "1") true
+      (= v "0") false
+      :else nil)))
+
+(defn detect-capabilities
+  "Detect inline-image, hyperlink, and true-color support. The optional ENV
+   is a lookup fn (a map works) — tests pass a synthetic environment. Under
+   GNU screen, true color requires screen's own `truecolor` option (TERM
+   ending in -direct); an inherited COLORTERM cannot tell (pi #10618).
+   KMET_TRUE_COLOR=1/0 overrides the detected value (pi: PI_TRUE_COLOR)."
+  ([]
+   (detect-capabilities (fn [k] (System/getenv k))))
+  ([env]
+   (let [term-program (some-> (env "TERM_PROGRAM") str/lower-case)
+         term (some-> (env "TERM") str/lower-case)
+         color-term (some-> (env "COLORTERM") str/lower-case)
+         has-truecolor (or (= color-term "truecolor") (= color-term "24bit")
+                           (and term (str/ends-with? term "-direct")))
+         caps
+         (cond
+           (or (env "TMUX") (str/starts-with? (or term "") "tmux"))
+           {:images nil :true-color has-truecolor :hyperlinks false}
+
+           ;; screen does not forward OSC 8 hyperlinks, and it drops 24-bit
+           ;; color unless its `truecolor` option is on — an inherited
+           ;; COLORTERM cannot tell (pi #10618). TERM's -direct suffix
+           ;; announces the option.
+           (str/starts-with? (or term "") "screen")
+           {:images nil :true-color (and term (str/ends-with? term "-direct")) :hyperlinks false}
+
+           (or (env "KITTY_WINDOW_ID") (= term-program "kitty"))
+           {:images :kitty :true-color true :hyperlinks true}
+           (or (env "WEZTERM_PANE") (= term-program "wezterm"))
+           {:images :kitty :true-color true :hyperlinks true}
+           (or (env "GHOSTTY_RESOURCES_DIR") (= term-program "ghostty")
+               (str/includes? (or term "") "ghostty"))
+           {:images :kitty :true-color true :hyperlinks true}
+           (or (env "ITERM_SESSION_ID") (= term-program "iterm.app"))
+           {:images :kitty :true-color true :hyperlinks true}
+           (or (= term-program "warpterminal") (env "WARP_SESSION_ID")
+               (env "WARP_TERMINAL_SESSION_UUID"))
+           {:images :kitty :true-color true :hyperlinks true}
+           (env "WT_SESSION")
+           {:images nil :true-color true :hyperlinks true}
+           (= term-program "vscode")
+           {:images nil :true-color true :hyperlinks true}
+           (= term-program "alacritty")
+           {:images nil :true-color true :hyperlinks true}
+           :else
+           {:images nil :true-color has-truecolor :hyperlinks false})
+         override (true-color-override env)]
+     (if (some? override) (assoc caps :true-color override) caps))))
 
 (defn get-capabilities []
   (or @cached-capabilities

@@ -614,7 +614,8 @@
     (if (and cut (> cut from) (not= cut (:rejected-cut cached)))
       (let [segment (subs text from cut)
             seg-tokens (md/parse segment)]
-        (if (segment-clean? segment seg-tokens)
+        (if (and (segment-clean? segment seg-tokens)
+                 (not (md/html-comment-open? segment)))
           (let [n (count seg-tokens)
                 old-tokens (:tail-tokens cached)
                 old-lines (:tail-lines cached)

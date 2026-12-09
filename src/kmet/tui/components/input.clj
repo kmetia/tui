@@ -426,9 +426,18 @@
                :last-action (atom nil)
                :undo-stack (make-undo-stack)}))
 
-(defn input-set-value! [input value]
-  ;; the cursor goes through as-is: write-value! clamps it to the new value
-  (write-value! input value @(:cursor-atom input)))
+(defn input-set-value!
+  "Replace the value programmatically (pi: Input.setValue): end the current
+   typing/kill/yank run, record one undo step when the text changes, and put
+   the cursor after the new value. The change callback stays silent — this is
+   not a user edit."
+  [input value]
+  (let [value (or value "")
+        old @(:value-atom input)]
+    (reset! (:last-action input) nil)
+    (when (not= old value)
+      (undo-push (:undo-stack input) {:value old :cursor @(:cursor-atom input)}))
+    (write-value! input value (count value))))
 
 (defn input-set-cursor! [input pos]
   (set-cursor-clamped! input pos))

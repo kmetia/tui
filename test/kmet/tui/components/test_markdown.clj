@@ -33,6 +33,37 @@
     (t/is (pos? (count lines)))
     (t/is (some #(.contains % "hello") lines))))
 
+(t/deftest test-markdown-html-comments
+  (let [render (fn [text]
+                 (mapv #(str/trimr (strip-ansi %))
+                       (md/render-lines text 60 :padding-x 0 :theme md/default-theme)))]
+    (t/testing "inline and block comments render as if absent"
+      (t/is (= (render "## [1.0.0]\n\nFixed a bug.\n\nSee the docs.")
+               (render "## [1.0.0]\n\n<!-- release-notes:start -->\nFixed a bug.\n\nSee <!-- todo: link --> the docs."))))
+    (t/testing "comment-only blocks leave no gap"
+      (t/is (= (render "## [1.0.0]\n\n- item\n\n## [0.9.0]")
+               (render "<!-- start -->\n\n## [1.0.0]\n\n<!-- a -->\n\n- item\n\n<!-- b -->\n\n## [0.9.0]\n\n<!-- end -->"))))
+    (t/testing "multi-line and unclosed comments are hidden"
+      (t/is (= (render "text") (render "<!--\nmulti\nline\n-->\ntext")))
+      (t/is (= (render "text") (render "text\n\n<!-- streaming"))))
+    (t/testing "comments inside fences stay literal"
+      (t/is (some #(str/includes? % "<!-- no -->")
+                  (render "```\n<!-- no -->\n```"))))))
+
+(t/deftest test-markdown-html-comments-streaming
+  (let [cache (atom nil)
+        render (fn [text]
+                 (mapv #(str/trimr (strip-ansi %))
+                       (md/render-lines text 40 :padding-x 0 :theme md/default-theme
+                                        :cache-key [:html-comments] :cache-atom cache)))]
+    (t/testing "an unclosed comment at the stream end stays hidden"
+      (t/is (= ["text"] (render "text")))
+      (t/is (= ["text"] (render "text\n\n<!-- streaming"))))
+    (t/testing "text after the comment still renders"
+      (let [lines (render "text\n\n<!-- c -->\nmore")]
+        (t/is (not-any? #(str/includes? % "<!--") lines))
+        (t/is (some #(= "more" %) lines))))))
+
 (t/deftest test-markdown-render-padding
   (let [m (md/make-markdown "hello" :padding-x 2)
         lines (core/render m 20)]

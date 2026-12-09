@@ -560,6 +560,34 @@
              (mapv :type ast)))
     (t/is (some #(= :strong (:type %)) (:content (nth ast 2))))))
 
+(t/deftest test-parse-html-comments
+  (t/testing "inline comments vanish and do not double the spacing"
+    (t/is (= [{:type :paragraph :content [{:type :text :s "a b"}]}]
+             (md/parse "a <!-- c --> b")))
+    (t/is (= "trailing text"
+             (:s (first (:content (first (md/parse "<!-- c --> trailing text"))))))))
+  (t/testing "comment-only lines leave no gap at boundaries or between blanks"
+    (t/is (= [:heading :blank :paragraph :blank :paragraph]
+             (mapv :type (md/parse "## [1.0.0]\n\n<!-- x -->\nFixed a bug.\n\nSee <!-- y --> the docs."))))
+    (t/is (= [:heading :blank :ul :heading]
+             (mapv :type (md/parse "<!-- start -->\n\n## [1.0.0]\n\n<!-- a -->\n\n- item\n\n<!-- b -->\n\n## [0.9.0]\n\n<!-- end -->")))))
+  (t/testing "a comment-only quote line collapses to one blank quote line"
+    (t/is (= [:quote :quote :quote :blank :ul]
+             (mapv :type (md/parse "> q\n>\n> <!-- c -->\n>\n> r\n\n- a")))))
+  (t/testing "multi-line and unclosed comments are hidden"
+    (t/is (= [{:type :paragraph :content [{:type :text :s "text"}]}]
+             (md/parse "<!--\nmulti\nline\n-->\ntext")))
+    (t/is (= [{:type :paragraph :content [{:type :text :s "text"}]}]
+             (md/parse "text\n\n<!-- streaming"))))
+  (t/testing "an escaped comment opener stays literal"
+    (t/is (= [{:type :paragraph :content [{:type :text :s "a <!-- c --> b"}]}]
+             (md/parse "a \\<!-- c --> b"))))
+  (t/testing "comments inside inline code stay literal"
+    (t/is (= [{:type :paragraph :content [{:type :code :s "<!-- keep -->"}]}]
+             (md/parse "`<!-- keep -->`"))))
+  (t/testing "comments inside fenced code stay literal"
+    (t/is (= "<!-- no -->" (:text (first (md/parse "```\n<!-- no -->\n```")))))))
+
 (t/deftest test-parse-characterization
   (t/testing "empty and nil input yield a blank"
     (t/is (= [{:type :blank}] (md/parse "")))

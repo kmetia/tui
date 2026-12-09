@@ -490,10 +490,11 @@
     (core/render root 40)
     (let [i1 (deref iref)]
       (protocols/handle-input i1 "d")
-      (t/is (= "dabc" (input/input-get-value i1)) "typed at the cursor")
+      (t/is (= "abcd" (input/input-get-value i1))
+            "typing continues the prefilled value (pi: setValue puts the cursor after it)")
       (reset! submit (fn [_] :other))
       (core/render root 40)
-      (t/is (= "dabc" (input/input-get-value i1))
+      (t/is (= "abcd" (input/input-get-value i1))
             ":value unchanged from the previous pass → no write")
       (reset! v "xyz")
       (core/render root 40)

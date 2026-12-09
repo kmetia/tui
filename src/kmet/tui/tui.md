@@ -306,12 +306,15 @@ settings list's `:enable-search`, a spinner's `:frames`/`:interval-ms`
 rendering), a cancellable-loader's `:spinner` child (a swap, with nothing
 owning the replacement). Live updates can still go through `:ref` plus the
 component's setters (e.g. `(input/input-set-value! (deref r) "x")`), the
-same contract the spliced-record pattern always used. A setter write is
-programmatic, not an edit: it does not fire the `:on-change` callback
-(which reports user edits — value-changing keystrokes, deletes, paste,
-undo — and stays silent on cursor-only moves), so an `on-change` →
-write-back cycle cannot loop. Focus is a host concern — mount the
-component, then `tui-set-focus` on the ref'd instance.
+same contract the spliced-record pattern always used. `input-set-value!`
+ends the current typing/kill/yank run, records one undo step when the text
+changes, and leaves the cursor after the value (pi: `Input.setValue`), so
+typing continues a prefill. A setter write is programmatic, not an edit: it
+does not fire the `:on-change` callback (which reports user edits —
+value-changing keystrokes, deletes, paste, undo — and stays silent on
+cursor-only moves), so an `on-change` → write-back cycle cannot loop. Focus
+is a host concern — mount the component, then `tui-set-focus` on the ref'd
+instance.
 
 **Host-owned instance**: `kmet.tui.core` still constructs its flash
 container directly — the render loop composites that single instance's
@@ -1266,7 +1269,9 @@ Consequences:
   kmet deltas**, all rebindable (one id = all its chords; a user override
   replaces the whole set):
   - kmet chords folded onto pi ids: `tui.editor.deleteCharBackward` +=
-    ctrl+h, `tui.input.tab` += ctrl+i, `tui.select.up/down` += ctrl+p/ctrl+n
+    ctrl+h (shift+backspace is pi's own default),
+    `tui.editor.deleteCharForward` += ctrl+d (shift+delete likewise),
+    `tui.input.tab` += ctrl+i, `tui.select.up/down` += ctrl+p/ctrl+n
     (vim alternates), `tui.input.newLine` += ctrl+enter/alt+enter,
     `tui.editor.jumpBackward` += ctrl+shift+], `app.tree.editLabel` +=
     legacy `L` (terminals that send uppercase instead of shift+l);
@@ -1285,8 +1290,8 @@ Consequences:
 - **What stays raw** is either pi's own raw matching or a deliberately
   order-dependent kmet extra:
   - pi raw: `space` (SettingsList, config screen), `ctrl+c` (config and
-    scoped-models screens), `escape` (scoped-models), the auth selector's
-    `j`/`k`, and the editor's `shift+backspace`-style encodings.
+    scoped-models screens), `escape` (scoped-models), and the auth selector's
+    `j`/`k`.
   - kmet extras: SelectList's `shift+pageUp`/`shift+pageDown` paging — a
     shared def cannot carry it, because matching `tui.select.pageUp`
     (`pageUp`, pi) would make the list eat the plain chord; the thinking
@@ -1531,7 +1536,9 @@ current dark/light examples. Color values match pi's `parseColor`: hex
 reference, or `""` for the terminal default; the built-in palettes are pi's
 OKHSL dark/light themes. The color mode (`:truecolor` / `:256color`) comes
 from the shared `kmet.tui.terminal-image` capability detection at construction (`COLORTERM`
-plus the known true-color terminal programs; no true-color → 256-color, the
+plus the known true-color terminal programs; GNU screen opts in only with a
+`-direct` TERM suffix because it drops 24-bit color otherwise, and
+`KMET_TRUE_COLOR=1`/`0` overrides detection; no true-color → 256-color, the
 safe default) and is baked into the resolved ANSI strings, so a theme built
 on a non-truecolor terminal never emits truecolor codes that would degrade.
 `make-theme`'s optional mode argument pins it (pi: `createTheme`'s mode);
@@ -1602,13 +1609,18 @@ app-layer `bash_execution` its top/bottom rules — each with a `:border` style.
 
 `markdown/render-lines` is the component's render body without the record — the
 same transform, parse, stream-fence trim and block styling — and the path
-streaming assistant text/thinking uses. With `:cache-atom` it renders
-incrementally in two layers: parsing resumes at the last **clean blank-line
-boundary** (`:stable-text`; the first line of a blank run whose parse ends
-outside an open list, code fence or table — the only point where the parser
-state is provably empty), and only the blocks after it re-render. The cut must
-be the run's first line (a cut inside a run would lose the earlier blanks to
-the parser's trailing-empty-line drop), and a cached cut is re-validated
+streaming assistant text/thinking uses. HTML comments are stripped before
+tokenizing (inline code spans, escaped openers and fenced code excepted;
+an unclosed comment runs to the end of the input), and a comment-only block
+drops one adjacent blank line in its
+container so it leaves no gap. With `:cache-atom` it renders incrementally
+in two layers: parsing resumes at the last **clean blank-line boundary**
+(`:stable-text`; the first line of a blank run whose parse ends outside an
+open list, code fence, table or HTML comment — the only point where the
+parser state is provably empty), and only the blocks after it re-render.
+The cut must be the run's first line (a cut inside a run would lose the
+earlier blanks to the parser's trailing-empty-line drop), and a cached cut
+is re-validated
 against the new text because a transform can remove the blank line that
 justified it (leaving a table header immediately before the cut). Appending a
 delta to a growing paragraph therefore costs its trailing block, not its whole

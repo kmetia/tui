@@ -64,6 +64,22 @@
       (is (pos? id1))
       (is (not= id1 id2)))))
 
+(deftest test-screen-truecolor
+  (testing "GNU screen ignores an inherited COLORTERM (pi #10618)"
+    (is (false? (:true-color (img/detect-capabilities
+                              {"TERM" "screen-256color" "COLORTERM" "truecolor"}))))
+    (is (true? (:true-color (img/detect-capabilities
+                             {"TERM" "screen-256color-direct" "COLORTERM" "truecolor"})))))
+  (testing "tmux keeps trusting COLORTERM"
+    (is (true? (:true-color (img/detect-capabilities
+                             {"TMUX" "1" "TERM" "tmux-256color" "COLORTERM" "truecolor"})))))
+  (testing "KMET_TRUE_COLOR overrides detection"
+    (is (true? (:true-color (img/detect-capabilities
+                             {"TERM" "screen-256color" "KMET_TRUE_COLOR" "1"}))))
+    (is (false? (:true-color (img/detect-capabilities
+                              {"TERM" "xterm-kitty" "COLORTERM" "truecolor"
+                               "KMET_TRUE_COLOR" "0"}))))))
+
 (deftest test-cleanup
   (testing "delete-kitty-image"
     (let [del (img/delete-kitty-image 42)]

@@ -19,6 +19,38 @@
     (input/input-set-value! inp "hello")
     (t/is (= "hello" (input/input-get-value inp)))))
 
+(t/deftest test-input-set-value-matches-pi
+  (t/testing "the cursor lands after the new value, so typing continues it"
+    (let [inp (input/make-input)]
+      (doseq [c "ab"] (core/handle-input inp (str c)))
+      (core/handle-input inp "\u001b[D")            ;; cursor between a and b
+      (input/input-set-value! inp "hello")
+      (core/handle-input inp "!")
+      (t/is (= "hello!" (input/input-get-value inp)))))
+  (t/testing "a change is one undo step; an unchanged set is not"
+    (let [inp (input/make-input)]
+      (input/input-set-value! inp "abc")
+      (input/input-set-value! inp "abc")
+      (core/handle-input inp (str (char 31)))       ;; ctrl+- undo
+      (t/is (= "" (input/input-get-value inp)))))
+  (t/testing "set-value ends the typing/kill/yank run"
+    (let [inp (input/make-input)]
+      (doseq [c "abc"] (core/handle-input inp (str c)))
+      (core/handle-input inp "\u001b[H")
+      (core/handle-input inp (str (char 11)))       ;; ctrl+k starts a kill run
+      (t/is (= :kill @(:last-action inp)))
+      (input/input-set-value! inp "xy")
+      (t/is (nil? @(:last-action inp))))))
+
+(t/deftest test-input-shift-backspace-and-delete
+  (let [inp (input/make-input)]
+    (doseq [c "abc"] (core/handle-input inp (str c)))
+    (core/handle-input inp "\u001b[127;2u")  ;; kitty shift+backspace
+    (t/is (= "ab" (input/input-get-value inp)))
+    (core/handle-input inp "\u001b[H")
+    (core/handle-input inp "\u001b[3;2~")    ;; kitty shift+delete
+    (t/is (= "b" (input/input-get-value inp)))))
+
 (t/deftest test-input-focus
   (let [inp (input/make-input)]
     (core/set-focused! inp true)

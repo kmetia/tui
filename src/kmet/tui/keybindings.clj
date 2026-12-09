@@ -23,8 +23,8 @@
    "tui.editor.jumpBackward"       {:default-keys ["ctrl+alt+]" "ctrl+shift+]"] :description "Jump backward to character"}
    "tui.editor.pageUp"             {:default-keys ["pageUp" "ctrl+pageUp"]  :description "Page up"}
    "tui.editor.pageDown"           {:default-keys ["pageDown" "ctrl+pageDown"] :description "Page down"}
-   "tui.editor.deleteCharBackward" {:default-keys ["backspace" "ctrl+h"] :description "Delete char backward"}
-   "tui.editor.deleteCharForward"  {:default-keys ["delete" "ctrl+d"]   :description "Delete char forward"}
+   "tui.editor.deleteCharBackward" {:default-keys ["backspace" "ctrl+h" "shift+backspace"] :description "Delete char backward"}
+   "tui.editor.deleteCharForward"  {:default-keys ["delete" "ctrl+d" "shift+delete"]   :description "Delete char forward"}
    "tui.editor.deleteWordBackward" {:default-keys ["ctrl+w" "alt+backspace"] :description "Delete word backward"}
    "tui.editor.deleteWordForward"  {:default-keys ["alt+d" "alt+delete"]     :description "Delete word forward"}
    "tui.editor.deleteToLineStart"  {:default-keys ["ctrl+u"]            :description "Delete to line start"}
