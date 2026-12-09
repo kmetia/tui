@@ -30,3 +30,14 @@
       (try (f) (catch Throwable _)))
     (reset! stop-hooks []))
   nil)
+
+(defn on-process-exit!
+  "Register F to run on process exit. The hook never throws, and a host
+   without shutdown hooks (or a JVM already shutting down) is a silent
+   no-op: a failed registration must not fail startup. Returns nil."
+  [f]
+  (try
+    (.addShutdownHook (Runtime/getRuntime)
+                      (Thread. (fn [] (try (f) (catch Throwable _ nil)))))
+    (catch Throwable _ nil))
+  nil)

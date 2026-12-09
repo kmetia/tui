@@ -85,40 +85,70 @@
       (run-chcp (str utf8-codepage))
       current)))
 
+(defn- restore-codepage!
+  "Restore the console code page start! switched, once."
+  [term]
+  (when-let [cp (second (swap-vals! (:codepage-atom term) (constantly nil)))]
+    (run-chcp (str cp)))
+  nil)
+
+(defn- shutdown!
+  "stop! body: bracketed paste off, raw mode off, code page and stty
+   state restored. The shared lock serializes the render loop's normal
+   restore and the TUI's process-exit hook: the first caller restores,
+   later ones are no-ops."
+  [term]
+  (let [lock (:restore-lock term)]
+    (locking lock
+      (let [was-running? @(:running-ref term)]
+        (reset! (:running-ref term) false)
+        (if was-running?
+          (try
+            (try
+              (when-let [w (:writer term)]
+                (.write w lib/BRACKETED-PASTE-OFF)
+                (.flush w))
+              (finally
+                (restore-codepage! term)
+                (.close (:terminal term))))
+            (finally
+              ;; Re-apply the pre-raw-mode terminal state even when the writer
+              ;; or close above throws. JLine's own restore misses the baud
+              ;; rate (see create-terminal) and may leave speed 0.
+              (when-let [snapshot @(:stty-snapshot-atom term)]
+                (run-stty snapshot))))
+          (restore-codepage! term))))
+    term))
+
 (defrecord JLineTerminal [^Terminal terminal ^NonBlockingReader reader ^java.io.Writer writer
-                          input-handler resize-handler running? progress-interval-atom
-                          stty-snapshot-atom codepage-atom]
+                          input-handler resize-handler running-ref restore-lock
+                          progress-interval-atom stty-snapshot-atom codepage-atom]
 
   term/ITerminal
   (start! [this on-input on-resize]
-    (let [t (:terminal this)
-          w (:writer this)]
-      (reset! (:codepage-atom this) (enter-utf8-codepage!))
-      (.enterRawMode t)
-      (.write w lib/BRACKETED-PASTE-ON)
-      (.flush w)
-      (assoc this :input-handler on-input
-             :resize-handler on-resize
-             :running? true)))
+    ;; The restore lock is shared by every record copy: a shutdown hook
+    ;; holding the creation record must wait for a start!/stop! on the
+    ;; started copy, and vice versa.
+    (let [lock (:restore-lock this)]
+      (locking lock
+        (try
+          (reset! (:codepage-atom this) (enter-utf8-codepage!))
+          (.enterRawMode (:terminal this))
+          ;; Mark running before the paste-on write: a failure there must
+          ;; still run the restore.
+          (reset! (:running-ref this) true)
+          (let [w (:writer this)]
+            (.write w lib/BRACKETED-PASTE-ON)
+            (.flush w))
+          (assoc this :input-handler on-input
+                 :resize-handler on-resize)
+          (catch Throwable e
+            (try (shutdown! this) (catch Throwable _ nil))
+            (throw e))))))
 
-  (stop! [this]
-    (when (:running? this)
-      (try
-        (when-let [w (:writer this)]
-          (.write w lib/BRACKETED-PASTE-OFF)
-          (.flush w))
-        (finally
-          (when-let [cp @(:codepage-atom this)]
-            (run-chcp (str cp))
-            (reset! (:codepage-atom this) nil))
-          (.close (:terminal this))))
-      ;; Re-apply the pre-raw-mode terminal state. JLine's own restore
-      ;; misses the baud rate (see create-terminal) and may leave speed 0.
-      (when-let [snapshot @(:stty-snapshot-atom this)]
-        (run-stty snapshot))
-      (assoc this :running? false)))
+  (stop! [this] (shutdown! this))
 
-  (started? [this] (boolean (:running? this)))
+  (started? [this] (boolean @(:running-ref this)))
 
   (write-output [this s]
     (when-let [w (:writer this)]
@@ -146,6 +176,8 @@
     (map->JLineTerminal {:terminal t
                          :reader (.reader t)
                          :writer (.writer t)
+                         :running-ref (atom false)
+                         :restore-lock (Object.)
                          :progress-interval-atom (atom nil)
                          :stty-snapshot-atom (atom snapshot)
                          :codepage-atom (atom nil)})))

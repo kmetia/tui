@@ -34,6 +34,7 @@
                               kmet.tui.test-core
                               kmet.tui.test-dispose
                               kmet.tui.test-editing
+                              kmet.tui.test-exit-restore
                               kmet.tui.test-frame
                               kmet.tui.test-fuzzy
                               kmet.tui.test-hiccup

@@ -124,7 +124,7 @@
                 debug-redraw? tui-debug?
                 input-generation incomplete-flush-timer
                 paste-burst kitty-printable
-                focus-home])
+                focus-home terminal-restored? exit-hook-registered?])
 
 (declare tui-request-render tui-stop set-focused-component!
          overlay-visible? overlay-handle process-input-buffer! tui-invalidate
@@ -205,7 +205,13 @@
                        :kitty-printable (atom nil)
                        ;; terminal focus fallback, registered by the app
                        ;; layer (tui-set-focus-home!) — see resolve-focus-home
-                       :focus-home (atom nil) :stop-hooks (atom [])})]
+                       :focus-home (atom nil) :stop-hooks (atom [])
+                       ;; true once the render loop's finally (or the exit
+                       ;; hook) restored and closed this terminal; the exit
+                       ;; hook is a no-op after a normal stop
+                       :terminal-restored? (atom true)
+                       ;; the process hook is per TUI, not per start
+                       :exit-hook-registered? (atom false)})]
     ;; Ghost-focus guard: every overlay removal is a swap! on this atom,
     ;; so the watch is the one chokepoint that cannot be bypassed by a
     ;; future removal path forgetting to restore focus (see
@@ -1854,7 +1860,8 @@
 
 (defn tui-stop [tui]
   (when-not @(:stopped? tui) (hooks/run-stop-hooks! tui))
-  (do (reset! (:stopped? tui) true) (reset! (:running? tui) false))
+  (reset! (:stopped? tui) true)
+  (reset! (:running? tui) false)
   ;; pi: stop → terminal.setProgress(false) — cancel an active OSC 9;4
   ;; indicator, so quitting mid-turn cannot leave a progress bar (and its
   ;; keepalive) behind. apply-progress!'s clear is a no-op when nothing is
@@ -2327,7 +2334,8 @@
                 (terminal/write-output started (str "\u001b[" row-delta "B")))
               (terminal/write-output started "\r\n"))))
         (terminal/show-cursor! started)
-        (terminal/stop! started)))))
+        (terminal/stop! started)
+        (reset! (:terminal-restored? tui) true)))))
 
 (defn- launch-render-loop!
   "Start the render loop in a future under the crash guard both entry points
@@ -2350,12 +2358,50 @@
                         (catch Exception _))
                    (tui-stop tui))))))
 
+(defn- restore-step!
+  "Run a best-effort exit restore step, swallowing failures: one
+   failed protocol write must not keep stop! from restoring raw mode."
+  [f]
+  (try (f) (catch Throwable _ nil)))
+
+(defn- restore-on-exit!
+  "Last-resort synchronous restore for exit paths that skip tui-stop
+   (a direct System/exit, an uncaught error before the mode teardown):
+   write the protocol modes the TUI owns, then hand the terminal to the
+   backend's stop!. A normal stop marks :terminal-restored? after the
+   render loop's restore, so the hook is a no-op there. The Jolt
+   backends also register their own shutdown hook and stop! is
+   idempotent, so whichever runs first wins."
+  [tui]
+  (when (compare-and-set! (:terminal-restored? tui) false true)
+    (when-let [term @(:terminal tui)]
+      (restore-step!
+       #(when @(:color-scheme-notifications-enabled? tui)
+          (terminal/set-color-scheme-notifications! term false)
+          (reset! (:color-scheme-notifications-enabled? tui) false)))
+      (restore-step! #(terminal/show-cursor! term))
+      (restore-step! #(terminal/set-progress! term false))
+      (restore-step!
+       #(when @(:keyboard-protocol-pushed? tui)
+          (terminal/disable-kitty-protocol! term)
+          (reset! (:keyboard-protocol-pushed? tui) false)))
+      (restore-step! #(terminal/stop! term))))
+  nil)
+
+(defn- ensure-exit-hook! [tui]
+  (when (compare-and-set! (:exit-hook-registered? tui) false true)
+    (hooks/on-process-exit! #(restore-on-exit! tui)))
+  nil)
+
 (defn tui-start
   "Start the TUI: enter raw mode, start the input reader and render loop.
-   Blocks the calling thread until tui-stop is called."
+   Blocks the calling thread until tui-stop is called. Installs the
+   process-exit restore hook before the terminal enters raw mode."
   [tui]
   (reset! (:running? tui) true)
   (reset! (:stopped? tui) false)
+  (reset! (:terminal-restored? tui) false)
+  (ensure-exit-hook! tui)
   ;; §3.4 scheduler hook: dependency changes request a frame through here
   ;; (ComponentFn's auto-run callback); cleared on stop so late watchers
   ;; can't poke a dead loop. The reakt enqueue hook is the same idea one
@@ -2409,6 +2455,8 @@
   (reset! (:terminal tui) (terminal/create-terminal))
   (reset! (:running? tui) true)
   (reset! (:stopped? tui) false)
+  (reset! (:terminal-restored? tui) false)
+  (ensure-exit-hook! tui)
   ;; Drop any pending input flush from before the suspend (pi:
   ;; beforeTerminalStart resets selection state).
   (clear-incomplete-flush! tui)

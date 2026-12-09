@@ -363,6 +363,63 @@
       (core/tui-stop tui)
       (t/is (= 1 (count @calls)) "a second stop does not rerun hooks"))))
 
+(defn- restore-terminal
+  "ITerminal stub recording written output and stop! calls for
+   the process-exit restore."
+  []
+  (let [writes (atom [])
+        stops (atom 0)]
+    {:terminal (reify term/ITerminal
+                 (start! [this _ _] this)
+                 (stop! [_] (swap! stops inc))
+                 (started? [_] true)
+                 (write-output [_ s] (swap! writes conj s))
+                 (read-input [_ _] -1)
+                 (columns [_] 80)
+                 (rows [_] 24)
+                 (set-progress! [_ _] nil))
+     :writes writes :stops stops}))
+
+(t/deftest test-restore-on-exit-runs-once
+  (testing "the process-exit hook writes the TUI-owned mode resets
+            and stops the terminal once"
+    (let [{:keys [terminal writes stops]} (restore-terminal)
+          tui (core/create-tui terminal)
+          restore! (var core/restore-on-exit!)]
+      (reset! (:terminal-restored? tui) false)
+      (reset! (:keyboard-protocol-pushed? tui) true)
+      (reset! (:color-scheme-notifications-enabled? tui) true)
+      (restore! tui)
+      (t/is (= [lib/COLOR-SCHEME-NOTIFICATIONS-OFF
+                "\u001b[?25h"]
+               (take 2 @writes))
+            "color-scheme notifications off, then the cursor shown")
+      (t/is (some #{"\u001b[<u"} @writes) "the Kitty protocol is popped")
+      (t/is (= 1 @stops) "the backend restored the terminal")
+      (restore! tui)
+      (t/is (= 1 @stops) "a second call is a no-op")
+      (reset! (:terminal-restored? tui) true)
+      (restore! tui)
+      (t/is (= 1 @stops) "a normal stop makes the hook a no-op"))))
+
+(t/deftest test-restore-on-exit-survives-a-write-failure
+  (testing "a throwing protocol write must not keep the backend
+            from restoring raw mode"
+    (let [stops (atom 0)
+          terminal (reify term/ITerminal
+                     (start! [this _ _] this)
+                     (stop! [_] (swap! stops inc))
+                     (started? [_] true)
+                     (write-output [_ _] (throw (ex-info "write failed" {})))
+                     (read-input [_ _] -1)
+                     (columns [_] 80)
+                     (rows [_] 24)
+                     (set-progress! [_ _] nil))
+          tui (core/create-tui terminal)]
+      (reset! (:terminal-restored? tui) false)
+      ((var core/restore-on-exit!) tui)
+      (t/is (= 1 @stops) "stop! still ran"))))
+
 (t/deftest test-overlay-stale-previous-focus
   (testing "a removed previous-focus falls back to the focus home, not a\n           guessed sibling"
     (let [tui (core/create-tui nil)

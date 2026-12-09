@@ -1491,6 +1491,15 @@ marks the TUI stopped. The app's OSC 7577 reporter
 (`kmet.app.program-resume`) uses both; the protocol encoding lives above the
 TUI layer.
 
+A process-exit path that skips `tui-stop` (a direct `System/exit`, an error
+before the mode teardown) is covered by the last-resort hook `tui-start`
+installs through `kmet.tui.hooks/on-process-exit!` (one per TUI, kept across
+suspend/resume): it clears the TUI-owned modes (color scheme, progress, Kitty
+keyboard, cursor), then calls the current terminal's `stop!`. A normal
+render-loop stop marks `:terminal-restored?` first, so the hook is a no-op;
+`stop!` is idempotent and the Jolt backends also install a hook, so whichever
+runs first wins. Hard kills (`SIGKILL`) run no hook.
+
 ---
 
 ## 9. Theming
