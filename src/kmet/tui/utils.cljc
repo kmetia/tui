@@ -574,18 +574,18 @@
                     ansi-at (fn [i]
                               (when-let [[code len] (ansi-code-at s i)]
                                 [code (+ i len)]))]
-                (loop [i 0 total 0 pending ""]
+                (loop [i 0 total 0 pending []]
                   (if (or (>= i n) (>= total target))
                     (str sb (active-osc-8-close (str sb)) ellipsis)
                     (if-let [[code end] (ansi-at i)]
-                      (recur end total (str pending code))
+                      (recur end total (conj pending code))
                       (let [cp (code-point-at s i)
                             w (char-width cp)
                             nchars (codepoint-len s i)]
                         (if (<= (+ total w) target)
-                          (do (.append sb pending)
+                          (do (.append sb (apply str pending))
                               (.append sb (subs s i (+ i nchars)))
-                              (recur (+ i nchars) (+ total w) ""))
+                              (recur (+ i nchars) (+ total w) []))
                           (str sb (active-osc-8-close (str sb)) ellipsis)))))))))))))))
 
 ;; ─── Word wrapping ──────────────────────────────────────────────────────────

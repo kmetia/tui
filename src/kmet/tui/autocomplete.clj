@@ -316,41 +316,41 @@
   "Translate a gitignore glob into a regex fragment. `**` crosses
    directories; `*`, `?` and `[...]` do not."
   [pattern]
-  (loop [i 0 out ""]
+  (loop [i 0 out []]
     (if (>= i (count pattern))
-      out
+      (apply str out)
       (let [c (nth pattern i)]
         (cond
           (= c \\)
           (if (< (inc i) (count pattern))
             (let [ch (nth pattern (inc i))]
-              (recur (+ i 2) (str out (if (contains? #{\* \? \[ \] \{ \} \( \) \. \+ \| \^ \$ \\} ch)
-                                        (str "\\" ch)
-                                        ch))))
-            (recur (inc i) (str out "\\\\")))
+              (recur (+ i 2) (conj out (if (contains? #{\* \? \[ \] \{ \} \( \) \. \+ \| \^ \$ \\} ch)
+                                         (str "\\" ch)
+                                         ch))))
+            (recur (inc i) (conj out "\\\\")))
 
           (= c \*)
           (if (and (< (inc i) (count pattern)) (= (nth pattern (inc i)) \*))
             (if (and (< (+ i 2) (count pattern)) (= (nth pattern (+ i 2)) \/))
-              (recur (+ i 3) (str out "(?:.*/)?"))
-              (recur (+ i 2) (str out ".*")))
-            (recur (inc i) (str out "[^/]*")))
+              (recur (+ i 3) (conj out "(?:.*/)?"))
+              (recur (+ i 2) (conj out ".*")))
+            (recur (inc i) (conj out "[^/]*")))
 
           (= c \?)
-          (recur (inc i) (str out "[^/]"))
+          (recur (inc i) (conj out "[^/]"))
 
           (= c \[)
           (if-let [end (str/index-of pattern "]" (inc i))]
             (let [class (subs pattern (inc i) end)
                   class (if (str/starts-with? class "!") (str "^" (subs class 1)) class)]
-              (recur (inc end) (str out "[" class "]")))
-            (recur (inc i) (str out "\\[")))
+              (recur (inc end) (conj out (str "[" class "]"))))
+            (recur (inc i) (conj out "\\[")))
 
           (contains? #{\\ \. \+ \( \) \| \^ \$ \{ \} \]} c)
-          (recur (inc i) (str out "\\" c))
+          (recur (inc i) (conj out "\\" c))
 
           :else
-          (recur (inc i) (str out c)))))))
+          (recur (inc i) (conj out c)))))))
 
 (defn- pattern->rule
   "One gitignore line -> {:regex :negated? :dir-only?}, or nil for a line

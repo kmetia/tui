@@ -193,7 +193,7 @@
   (let [segs (edit/grapheme-segments "abc")]
     (t/is (= 3 (count segs)) "No empty trailing segment")
     (doseq [s segs]
-      (t/is (not (empty? (:text s))) "Each segment has non-empty text"))))
+      (t/is (seq (:text s)) "Each segment has non-empty text"))))
 
 (t/deftest test-grapheme-segments-single-char
   (let [segs (edit/grapheme-segments "x")]

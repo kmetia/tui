@@ -419,16 +419,16 @@
   (let [markers (find-paste-markers-in-line line)]
     (if (empty? markers)
       line
-      (loop [markers markers, out "", cursor 0]
+      (loop [markers markers, out [], cursor 0]
         (if (empty? markers)
-          (str out (subs line cursor))
+          (apply str (conj out (subs line cursor)))
           (let [{:keys [id start end]} (first markers)
                 old-text (subs line start end)
                 new-id (get id->new id)
                 new-text (if new-id
                            (clojure.string/replace old-text (str "#" id) (str "#" new-id))
                            old-text)]
-            (recur (rest markers) (str out (subs line cursor start) new-text) end)))))))
+            (recur (rest markers) (conj out (subs line cursor start) new-text) end)))))))
 
 (defn expand-paste-markers-in-line
   "Replace each paste marker in line whose id has content in store with that
@@ -436,13 +436,13 @@
    (#1 never claims #10), and inserted content is never rescanned, so marker
    text inside a paste stays as pasted. Other markers are left unchanged."
   [line store]
-  (loop [markers (find-paste-markers-in-line line), out "", cursor 0]
+  (loop [markers (find-paste-markers-in-line line), out [], cursor 0]
     (if (empty? markers)
-      (str out (subs line cursor))
+      (apply str (conj out (subs line cursor)))
       (let [{:keys [id start end]} (first markers)
             content (get store id)]
         (recur (rest markers)
-               (str out (subs line cursor start) (or content (subs line start end)))
+               (conj out (subs line cursor start) (or content (subs line start end)))
                end)))))
 
 (defn decode-csi-u
