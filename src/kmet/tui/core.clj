@@ -10,6 +10,7 @@
             [kmet.reakt.core :as reakt]
             [kmet.reakt.weak :as weak]
             [kmet.tui.terminal-escape :as lib-terminal]
+            [kmet.tui.hooks :as hooks]
             [kmet.tui.terminal :as terminal]
             [kmet.tui.frame :as frame]
             [kmet.tui.timers :as timers]
@@ -204,7 +205,7 @@
                        :kitty-printable (atom nil)
                        ;; terminal focus fallback, registered by the app
                        ;; layer (tui-set-focus-home!) — see resolve-focus-home
-                       :focus-home (atom nil)})]
+                       :focus-home (atom nil) :stop-hooks (atom [])})]
     ;; Ghost-focus guard: every overlay removal is a swap! on this atom,
     ;; so the watch is the one chokepoint that cannot be bypassed by a
     ;; future removal path forgetting to restore focus (see
@@ -1848,13 +1849,12 @@
    fill holds the document height there so a reflow cannot move the editor.
    A partial TUI without the fill state (a test stub) ignores the reset."
   [tui]
-  (when-let [height (:document-height tui)]
-    (reset! height 0))
+  (when-let [height (:document-height tui)] (reset! height 0))
   (tui-request-render tui))
 
 (defn tui-stop [tui]
-  (reset! (:stopped? tui) true)
-  (reset! (:running? tui) false)
+  (when-not @(:stopped? tui) (hooks/run-stop-hooks! tui))
+  (do (reset! (:stopped? tui) true) (reset! (:running? tui) false))
   ;; pi: stop → terminal.setProgress(false) — cancel an active OSC 9;4
   ;; indicator, so quitting mid-turn cannot leave a progress bar (and its
   ;; keepalive) behind. apply-progress!'s clear is a no-op when nothing is

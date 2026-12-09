@@ -3,6 +3,7 @@
             [babashka.fs :as fs]
             [clojure.string :as str]
             [kmet.tui.core :as core]
+            [kmet.tui.hooks :as hooks]
             [kmet.tui.frame :as frame]
             [kmet.reakt.core :as reakt]
             [kmet.tui.terminal-escape :as lib]
@@ -351,6 +352,16 @@
       (t/is (= 1 (count (core/render @(:flashes tui) 20))))
       (core/tui-stop tui)
       (t/is (= [] (core/render @(:flashes tui) 20))))))
+
+(t/deftest test-tui-stop-runs-stop-hooks-once
+  (testing "a protocol hook still has the terminal and runs once"
+    (let [tui (core/create-tui nil)
+          calls (atom [])]
+      (hooks/tui-on-stop! tui #(swap! calls conj @(:stopped? tui)))
+      (core/tui-stop tui)
+      (t/is (= [false] @calls) "the hook runs before the stopped flag moves")
+      (core/tui-stop tui)
+      (t/is (= 1 (count @calls)) "a second stop does not rerun hooks"))))
 
 (t/deftest test-overlay-stale-previous-focus
   (testing "a removed previous-focus falls back to the focus home, not a\n           guessed sibling"

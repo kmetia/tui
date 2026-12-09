@@ -1476,6 +1476,16 @@ Notes:
 - `render` always returns lines, never a tree — the tree level belongs
   above the protocol, in the DSL.
 
+### 8.1 Stop hooks and raw protocol writes
+
+`kmet.tui.hooks/write!` sends text through the live terminal backend for
+protocol sequences the renderer does not own. `kmet.tui.hooks/tui-on-stop!`
+registers work that must run while the terminal is still live (for example
+clearing a terminal-side command); `tui-stop` runs those hooks once, before it
+marks the TUI stopped. The app's OSC 7577 reporter
+(`kmet.app.program-resume`) uses both; the protocol encoding lives above the
+TUI layer.
+
 ---
 
 ## 9. Theming
