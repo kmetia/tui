@@ -92,12 +92,12 @@
 (t/deftest a-thunk-can-schedule-a-frame
   ;; the documented way a timer asks for a repaint
   (let [frames (atom 0)]
-    (component/set-frame-hook! #(swap! frames inc))
+    (component/register-frame-hook! ::test-hook #(swap! frames inc))
     (try
       (timers/after! 0 component/schedule-frame!)
       (timers/pump!)
       (t/is (= 1 @frames) "schedule-frame! was wired to the hook from a thunk")
-      (finally (component/set-frame-hook! nil)))))
+      (finally (component/unregister-frame-hook! ::test-hook)))))
 
 (t/deftest next-due-ms-tracks-the-earliest-armed-timer
   ;; the render loop caps its idle park by this, so a parked loop fires

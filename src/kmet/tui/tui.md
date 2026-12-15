@@ -340,11 +340,14 @@ reconciler per component, not global**:
 ```
 
 Matching: the `:key` prop wins; fallback is match-kind (tag / fn value /
-record payload / string). Within a match-kind, unkeyed siblings are
-consumed in order (i-th desired ↔ i-th previous, through an O(1) bucket
-cursor) — so reuse is position-stable only by key. Reorder by key = reuse
-(like React), so stateful subtrees (editors, `with-let` state, caches)
-survive reorders. Keys may also come from element metadata (§2.1).
+record payload / string). A keyed host tag or alias change remounts; a
+keyed fn component keeps its wrapper (and `with-let` state) and swaps its
+body fn, invalidating its cached reaction (a fresh inline closure each pass
+therefore re-runs that component; hoist fn components for memoization). Within a match-kind, unkeyed
+siblings are consumed in order (i-th desired ↔ i-th previous, through an
+O(1) bucket cursor) — so reuse is position-stable only by key. Reorder by
+key = reuse (like React), so stateful subtrees (editors, `with-let` state,
+caches) survive reorders. Keys may also come from element metadata (§2.1).
 Matched children get their props re-applied wholesale — `(reset! (:props c) props)`
 — so **every prop is live**: equal values no-op (memoized children for
 free), changed values re-apply. Unmatched previous children are **disposed**
@@ -352,6 +355,10 @@ free), changed values re-apply. Unmatched previous children are **disposed**
 
 Ownership rides the `:dsl/meta` stamp: everything the DSL constructs carries
 it; foreign records spliced into trees never do and are never disposed.
+Disposing an owned container first detaches its children through the tag
+lens (owned descendants are retired by the engine; foreign children are
+simply removed), then releases the container itself; a full component
+dispose also clears its refs and retained child/tree state.
 Display leaves (Text/Markdown/Spacer/string) with changed props are rebuilt
 rather than mutated — identity-free, their caches absorb rendering;
 containers and fn components keep identity across passes. A host tag with
@@ -805,7 +812,9 @@ render uses `track!`; write an `invalidate` method only for extra side
 effects (delegating to children, requesting renders).
 
 - **`track-deps`** declares dependencies inside a track! body whose *values*
-  don't appear there but must still invalidate: `(track-deps @a @b)`.
+  don't appear there but must still invalidate: `(track-deps @a @b)`. It is
+  a macro, so it also works in a helper fn called by the body; calling it
+  outside a tracking scope throws loudly.
 - Atoms the render body itself mutates must be read through non-tracking
   helpers so they don't self-invalidate. Every tracked read installs its watch
   at the read, so a write later in the same body fires its own invalidation:
@@ -1017,7 +1026,10 @@ Transient state for fn components (Reagent Form-2's good half):
 
 Bindings initialize exactly once per instance; the body re-runs every pass
 with the same values. A top-level `(finally …)` is stolen as cleanup (runs
-LIFO across nested with-lets).
+LIFO across nested with-lets). Cleanup is registered before bindings run and
+reads stored values at dispose: if a later init throws, cleanup still runs
+for initialized bindings (uninitialized ones are nil); nothing initialized
+means no cleanup.
 
 Footguns:
 
@@ -1139,10 +1151,11 @@ reactive loop:
 
 - All invalidation funnels through `kmet.hikap.component/invalidate-cache`;
   track!'s watches, generated invalidate methods and subscription teardown
-  all reach it, and it fires the frame hook (installed by `tui.core` on
-  start, cleared on stop; a no-op default keeps headless tests pure).
-- The reakt batch queue wakes the loop too: `tui.core` installs
-  `reakt/set-enqueue-hook!` on start (cleared on stop), so a derived or
+  all reach it, and it fires the registered frame hooks (TUI registers on
+  start and unregisters on stop; an empty registry keeps headless tests pure).
+- The reakt batch queue wakes the loop too: `tui.core` registers its
+  enqueue hook with `reakt/register-enqueue-hook!` on start (unregistered on
+  stop), so a derived or
   computed ref dirtied with no frame requested yet wakes the parked loop to
   flush — its watchers then schedule the frame. The park's recheck also
   reads the batch queue itself, so a reaction enqueued in the window between

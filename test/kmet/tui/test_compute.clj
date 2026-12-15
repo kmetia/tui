@@ -170,7 +170,7 @@
                     [:text {:padding-x 0 :padding-y 0}
                      (str "c" (rag/tracked-deref c))]))]
     (core/render r 20)
-    (component/set-frame-hook! #(swap! fired inc))
+    (component/register-frame-hook! ::test-hook #(swap! fired inc))
     (try
       (reset! a 5)
       (t/is (zero? @fired) "queued model: nothing fired before the flush")
@@ -182,7 +182,7 @@
             "new value rendered")
       (t/is (= 1 @fired) "rendering itself does not poke the hook")
       (finally
-        (component/set-frame-hook! nil)))))
+        (component/unregister-frame-hook! ::test-hook)))))
 
 (t/deftest compute-creation-counted
   ;; leak observability (dsl.md §3.1): every creation bumps :computes —

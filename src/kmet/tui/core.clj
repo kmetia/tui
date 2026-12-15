@@ -1886,8 +1886,8 @@
   ;; components' reactions may still fire watches during teardown. The reakt
   ;; enqueue hook is detached with it — a late dep change must not poke a
   ;; dead loop.
-  (component/set-frame-hook! nil)
-  (reakt/set-enqueue-hook! nil)
+  (component/unregister-frame-hook! tui)
+  (reakt/unregister-enqueue-hook! tui)
   ;; §6.1: no timer outlives the session it was armed in. Components may
   ;; still cancel their own ids afterwards — cancel! is idempotent.
   (timers/cancel-all!)
@@ -2421,8 +2421,8 @@
   ;; can't poke a dead loop. The reakt enqueue hook is the same idea one
   ;; level down: a reaction dirtied with no frame requested yet wakes the
   ;; parked loop to flush (its watchers then schedule the frame).
-  (component/set-frame-hook! #(tui-request-render tui))
-  (reakt/set-enqueue-hook! #(when-let [w (:waker tui)] (wake/wake! w)))
+  (component/register-frame-hook! tui #(tui-request-render tui))
+  (reakt/register-enqueue-hook! tui #(when-let [w (:waker tui)] (wake/wake! w)))
   (start-input-reader tui)
   (launch-render-loop! tui)
   (tui-request-render tui)

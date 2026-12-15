@@ -1199,6 +1199,42 @@
     (protocols/dispose r)
     (t/is (false? @disposed))))
 
+(t/deftest foreign-child-survives-container-teardown
+  ;; A foreign component still mounted in a DSL container must not be
+  ;; disposed when the container's own dispose cascades its children: the
+  ;; engine detaches container children first, disposing only owned ones.
+  (let [disposed (atom false)
+        foreign (map->ForeignText {:text-atom (atom "f")
+                                   :cache (atom nil)
+                                   :disposed? disposed})
+        r (h/root (fn [_] [:container foreign]))]
+    (t/is (str/includes? (str/join "\n" (core/render r 20)) "f"))
+    (protocols/dispose r)
+    (t/is (false? @disposed) "foreign child left to its owner")))
+
+(t/deftest foreign-child-survives-container-removal
+  (let [disposed (atom false)
+        foreign (map->ForeignText {:text-atom (atom "f")
+                                   :cache (atom nil)
+                                   :disposed? disposed})
+        shown (atom true)
+        r (h/root (fn [_] (when @shown [:container foreign])))]
+    (t/is (str/includes? (str/join "\n" (core/render r 20)) "f"))
+    (reset! shown false)
+    (core/render r 20)
+    (t/is (false? @disposed) "removing the container must not dispose its foreign child")))
+
+(t/deftest dispose-tree-clears-refs
+  (let [root-ref (engine/ref)
+        child-ref (engine/ref)
+        frame (h/compile-tree [:container {:ref root-ref}
+                               [:text {:ref child-ref :padding-x 0 :padding-y 0} "x"]])]
+    (t/is (some? @root-ref))
+    (t/is (some? @child-ref))
+    (h/dispose-tree! frame)
+    (t/is (nil? @root-ref) "root ref cleared on full tree dispose")
+    (t/is (nil? @child-ref) "child ref cleared on full tree dispose")))
+
 (t/deftest reified-components-pass-through-with-identity
   ;; the record splice's sibling: a hand-rolled (reify IComponent) — the
   ;; shape extension dialogs used to arrive in before CustomDialogAdapter —
@@ -1289,7 +1325,7 @@
         fired (atom 0)
         r (h/root (fn [_] [:text {:padding-x 0} (str (rag/tracked-deref s))]))]
     (core/render r 20)
-    (component/set-frame-hook! #(swap! fired inc))
+    (component/register-frame-hook! ::test-hook #(swap! fired inc))
     (try
       (reset! s 1)
       (t/is (= 1 @fired) "dep change fires the hook immediately")
@@ -1301,7 +1337,7 @@
             "next render brought the reaction current")
       (t/is (= 1 @fired) "rendering itself does not poke the hook")
       (finally
-        (component/set-frame-hook! nil)))))
+        (component/unregister-frame-hook! ::test-hook)))))
 
 (t/deftest counters-track-bodies-and-cache-hits
   (engine/reset-counters!)
