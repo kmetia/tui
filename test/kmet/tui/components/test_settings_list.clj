@@ -182,6 +182,7 @@
     (sl/settings-list-set-items!
      s [{:id :only :label "Only" :value "x" :values ["x" "y"]}]
      {:preserve-state? true})
+    (t/is (zero? @(:selected-idx-atom s)) "refresh clamps the stored index")
     (core/handle-input s K-ENTER)
     (t/is (= [[:only "y"]] @changed))))
 

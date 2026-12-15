@@ -1,0 +1,3 @@
+{:extra-indents {defcomponent [[:block 2] [:inner 1]]
+                 track!       [[:inner 0]]
+                 with-let     [[:block 1]]}}

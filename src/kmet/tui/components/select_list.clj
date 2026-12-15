@@ -345,14 +345,17 @@
    reset too — a wholesale replacement is a new question. Pass
    :preserve-state? true to keep them, the declarative :items patch path:
    there an items change is a refresh of the SAME question, so it must not
-   eat the user's typed filter (a selection left out of range is clamped on
-   read by render, input handling, and select-list-get-selected)."
+   eat the user's typed filter (a selection left out of range is clamped
+   here and on read)."
   ([sl items] (select-list-set-items! sl items nil))
   ([sl items {:keys [preserve-state?]}]
    (reset! (:items-atom sl) items)
-   (when-not preserve-state?
-     (reset! (:selected-idx-atom sl) 0)
-     (reset! (:filter-atom sl) ""))))
+   (if preserve-state?
+     (let [n (count (filtered-items items @(:filter-atom sl)))]
+       (swap! (:selected-idx-atom sl) list/clamp-selected n))
+     (do
+       (reset! (:selected-idx-atom sl) 0)
+       (reset! (:filter-atom sl) "")))))
 
 (defn select-list-set-selected!
   "Move the selection to IDX, clamped to the current item count."

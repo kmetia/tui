@@ -3,7 +3,12 @@
         kmet/reakt {:local/root "../reakt"}
         org.jline/jline-terminal {:mvn/version "4.7.1"}}
  :tasks
- {test {:doc "Run the tui suite"
+ {lint {:doc "Lint src and test in both host reader views"
+        :task (let [f (do (load-file "scripts/lint.clj")
+                          (resolve 'kmet.tui.scripts.lint/lint!))
+                    code (f)]
+                (when-not (zero? code) (System/exit code)))}
+  test {:doc "Run the tui suite"
         :task (let [run-tests (requiring-resolve 'clojure.test/run-tests)
                     nss (or (some->> *command-line-args* (map symbol))
                             '[kmet.tui.components.test-alt-screen-flash

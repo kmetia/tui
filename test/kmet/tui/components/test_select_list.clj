@@ -229,6 +229,7 @@
     (t/is (= :date (:value (sl/select-list-get-selected s))))
     (sl/select-list-set-items! s [{:label "only" :value :only}]
                                {:preserve-state? true})
+    (t/is (zero? @(:selected-idx-atom s)) "refresh clamps the stored index")
     (t/is (= :only (:value (sl/select-list-get-selected s))))
     (core/handle-input s K-ENTER)
     (t/is (= :only @selected))))

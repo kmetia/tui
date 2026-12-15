@@ -6,8 +6,10 @@ rendering and the terminal hosts.
 
 Package reference: [src/kmet/tui/tui.md](src/kmet/tui/tui.md).
 
-## Tests
+## Checks
 
+    bb lint
+    jolt lint
     bb test
     jolt test
 

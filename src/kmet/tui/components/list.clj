@@ -45,7 +45,7 @@
   "Return [start-idx end-idx] for a window of MAX-VISIBLE rows centred on
    SELECTED among N items."
   [selected n max-visible]
-  (let [mv (max 1 (or max-visible 10))
+  (let [mv (max 0 (or max-visible 10))
         n (max 0 (or n 0))
         sel (clamp-selected selected n)
         start (max 0 (min (- sel (quot mv 2)) (max 0 (- n mv))))

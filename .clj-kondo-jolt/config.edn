@@ -1,0 +1,5 @@
+{:lint-as {jolt.ffi/defcfn clojure.core/def
+           jolt.ffi/with-alloc clojure.core/let
+           jolt.ffi/with-out clojure.core/let
+           jolt.ffi/with-c-string clojure.core/let}
+ :linters {:unresolved-namespace {:exclude [jolt.ffi]}}}

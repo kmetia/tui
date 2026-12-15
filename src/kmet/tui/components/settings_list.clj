@@ -320,18 +320,21 @@
    the first row) — a wholesale replacement is a new question. Pass
    :preserve-state? true to keep the current query and selection, the
    declarative :items patch path: an items refresh must not eat the user's
-   query (a selection left out of range is clamped on read by render and
-   input handling)."
+   query (a selection left out of range is clamped here and on read)."
   ([sl items] (settings-list-set-items! sl items nil))
   ([sl items {:keys [preserve-state?]}]
    (reset! (:items-atom sl) items)
-   (when-not preserve-state?
-     (reset! (:selected-idx-atom sl) 0)
-     (reset! (:filter-atom sl) "")
-     ;; the search box text is the visible half of the query — clearing
-     ;; only the filter atom would show a query the list no longer applies
-     (when-let [si @(:search-input-atom sl)]
-       (input/input-set-value! si "")))))
+   (if preserve-state?
+     (let [n (count (display-items items @(:filter-atom sl)
+                                   @(:search-enabled? sl)))]
+       (swap! (:selected-idx-atom sl) list/clamp-selected n))
+     (do
+       (reset! (:selected-idx-atom sl) 0)
+       (reset! (:filter-atom sl) "")
+       ;; the search box text is the visible half of the query — clearing
+       ;; only the filter atom would show a query the list no longer applies
+       (when-let [si @(:search-input-atom sl)]
+         (input/input-set-value! si ""))))))
 
 (defn settings-list-set-theme! [sl theme]
   (reset! (:theme-atom sl) theme))

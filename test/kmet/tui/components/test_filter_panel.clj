@@ -115,7 +115,9 @@
   (t/is (= [0 2] (list/visible-window 0 5 2)))
   (t/is (= [1 3] (list/visible-window 2 5 2)))
   (t/is (= [3 5] (list/visible-window 4 5 2)))
-  (t/is (= [0 0] (list/visible-window 0 0 2))))
+  (t/is (= [0 0] (list/visible-window 0 0 2)))
+  (t/is (= [2 2] (list/visible-window 2 5 0)) "zero rows")
+  (t/is (= [2 2] (list/visible-window 2 5 -1)) "negative rows clamp to empty"))
 
 (t/deftest test-stepped-selection
   (t/is (= 1 (list/stepped-selected :wrap 0 1 3)) "wrap: down from the top")
