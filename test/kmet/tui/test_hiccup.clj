@@ -1,11 +1,9 @@
 (ns kmet.tui.test-hiccup
-  "Headless tests for the hiccup construction layer (dsl.md §2, stages 2–3).
-   Cases adapted from hiccup's own compiler tests where they transfer
-   (normalization, nil/seq handling, loud head validation) plus the kmet-
-   specific contracts: closed tag table with did-you-mean, leaf-tag throw,
-   :primary shorthand, :key/:ref pseudo-props, record/map passthrough,
-   fn components (ComponentFn), keyed reconcile/reuse, refs, and the
-   memoization/idle invariant."
+  "Headless integration tests for the TUI backend and its tag/prop behavior
+   (dsl.md §2, stages 2–3). Engine-level reconciliation, refs, lifecycle,
+   aliases and compute semantics live in the hikap test suite; these tests
+   cover the TUI tag table, prop apply plans, input/editor/list components,
+   width/context, foreign component splicing and container lifecycle."
   (:require [clojure.string :as str]
             [clojure.test :as t]
             [kmet.tui.components.alt-screen-flash :as asf]
@@ -20,7 +18,7 @@
             [kmet.tui.core :as core]
             [kmet.hikap.core :as engine]
             [kmet.tui.hikap :as h]
-            [kmet.hikap.component :as component :refer [with-let]]
+            [kmet.hikap.component :refer [with-let]]
             [kmet.tui.macros :refer [defcomponent]]
             [kmet.tui.protocols :as protocols]
             [kmet.tui.components.stack :as stack]
@@ -59,44 +57,12 @@
 
 ;; ── child normalization (hiccup: nil / seq / string content) ─────────────
 
-(t/deftest nil-children-are-skipped
-  ;; this is the when/when-let/if support — free by contract
-  (t/is (= ["x"] (mapv str/trimr
-                       (h/render-lines [:container
-                                        nil
-                                        [:text {:padding-x 0 :padding-y 0} "x"]
-                                        nil]
-                                       10)))))
-
-(t/deftest seqs-are-spliced
-  ;; map over data → spliced children (always key them once keys matter)
-  (let [tree (list
-              [:text {:padding-x 0 :padding-y 0} "one"]
-              [:text {:padding-x 0 :padding-y 0} "two"])
-        lines (h/render-lines [:v-stack tree] 20)]
-    (t/is (= ["one" "two"] (mapv str/trimr lines))))
-  ;; a spliced seq at top level = multiple roots
-  (t/is (= ["a" "b"] (mapv str/trimr
-                           (h/render-lines
-                            (list [:text {:padding-x 0 :padding-y 0} "a"]
-                                  [:text {:padding-x 0 :padding-y 0} "b"])
-                            10)))))
-
 (t/deftest bare-string-children-become-text
   ;; zero-padding bare Text — distinct from the [:text] tag defaults.
   ;; containers pad lines to full width; compare trimmed.
   (t/is (= ["raw"] (mapv str/trimr (h/render-lines [:container "raw"] 10)))))
 
 ;; ── passthrough rules ────────────────────────────────────────────────────
-
-(t/deftest records-pass-through-with-identity
-  ;; dropping a live component into a tree keeps THE INSTANCE — the
-  ;; adapter path that lets unmigrated widgets participate
-  (let [c (text/make-text "live" 0 0)]
-    (t/is (identical? c (h/compile-element c)))
-    (t/is (identical? c (h/compile-tree c)))
-    (let [lines (h/render-lines [:container c] 20)]
-      (t/is (= ["live"] (mapv str/trimr lines))))))
 
 (t/deftest stack-entry-maps-pass-through-inside-stacks
   ;; VStack/HStack accept entry maps alongside components — compile must
@@ -110,60 +76,6 @@
            Exception #"outside a stack tag"
            (h/render-lines [:container (list entry)] 10)))))
 
-;; ── pseudo-props ─────────────────────────────────────────────────────────
-
-(t/deftest key-and-ref-pseudo-props-are-stripped
-  ;; ctors never see them; no unknown-key crash, no behavior change vs the
-  ;; same tree without them. :ref must be a real (kmet.hikap.core/ref) handle.
-  (let [tree (fn [extra]
-               [:box extra
-                [:text (merge {:padding-x 0 :padding-y 0} extra) "hi"]])]
-    (t/is (= (h/render-lines (tree {}) 20)
-             (h/render-lines (tree {:key 7}) 20)))
-    ;; box: padding-y 1 puts the child at line index 1; box's own blank
-    ;; lines trim to empty strings
-    (t/is (= ["" " hi" ""]
-             (mapv str/trimr (h/render-lines (tree {:key 1}) 20))))
-    ;; non-ref :ref values are rejected loudly at parse
-    (t/is (thrown-with-msg? Exception #"kmet\.hikap\.core/ref"
-                            (h/render-lines [:text {:ref :fake} "x"] 10)))))
-
-;; ── contents are concatenated / lazy & eager seqs (hiccup core_test) ────
-
-(t/deftest multiple-string-children-concatenate
-  ;; hiccup: [:body "foo" "bar"] — two bare strings become two Texts
-  (t/is (= ["foo" "bar"]
-           (mapv str/trimr (h/render-lines [:container "foo" "bar"] 20)))))
-
-(t/deftest lists-of-strings-splice-inside-containers
-  ;; hiccup: [:body (list "foo" "bar")]
-  (t/is (= ["foo" "bar"]
-           (mapv str/trimr
-                 (h/render-lines [:container (list "foo" "bar")] 20)))))
-
-(t/deftest lazy-seq-children-expand
-  ;; hiccup: [:ul (for ...)] — lazy seqs from map/for work as children
-  (t/is (= ["a" "b"]
-           (mapv str/trimr
-                 (h/render-lines
-                  [:v-stack (map #(vector :text {:padding-x 0 :padding-y 0} %)
-                                 ["a" "b"])]
-                  20)))))
-
-;; ── documented divergences from hiccup ──────────────────────────────────
-
-(t/deftest keyword-children-throw-unlike-hiccup
-  ;; hiccup renders [:div :foo] as "foo"; here a bare keyword child is
-  ;; almost always a bug (forgotten props / wrong value) — stay loud.
-  (t/is (thrown? Exception (h/render-lines [:container :foo] 10))))
-
-(t/deftest vector-without-tag-head-as-child-throws-like-hiccup
-  ;; hiccup: "vecs don't expand - error if vec doesn't have tag name"
-  (t/is (thrown? Exception
-                 (h/render-lines [:container [[:text {:padding-x 0
-                                                      :padding-y 0} "a"]]]
-                                 10))))
-
 (t/deftest nil-and-missing-text-content-render-empty
   ;; hiccup coerces nil content to nothing; Text.render treats nil like
   ;; blank, and BLANK TEXT RENDERS ZERO LINES — an invisible placeholder
@@ -171,45 +83,6 @@
   (t/is (= [] (h/render-lines [:text nil] 20)))
   (t/is (= [] (h/render-lines [:text {}] 20)))
   (t/is (= [] (h/render-lines [:text {} nil] 20))))
-
-(t/deftest bare-map-children-throw
-  ;; stack-entry maps ({:component c}) pass through as CHILDREN; a BARE
-  ;; data map child is a mistake that would detonate at render time —
-  ;; throw at compile instead. (A map directly after the tag is the props
-  ;; slot, by design.)
-  (t/is (thrown? Exception
-                 (h/render-lines [:container "x" {:not-a-component true}]
-                                 10)))
-  (t/is (thrown? Exception (h/render-lines [:container {} {}] 10))))
-
-(t/deftest unknown-tags-throw-loudly
-  (let [e (try (h/render-lines [:tst "x"] 20) nil
-               (catch Exception ex ex))]
-    (t/is (some? e))
-    (t/is (str/includes? (ex-message e) "unknown tag :tst"))
-    (t/is (str/includes? (ex-message e) ":text") "lists known tags")))
-
-(t/deftest invalid-heads-throw-loudly
-  (t/is (thrown? Exception (h/render-lines ["not-a-tag"] 10)))
-  (t/is (thrown? Exception (h/render-lines ['sym 1] 10)))
-  (t/is (thrown? Exception (h/render-lines 42 10))))
-
-(t/deftest fn-heads-are-function-components
-  ;; stage 3: fn heads compile to ComponentFn wrappers — reactive bodies,
-  ;; props passed through. Bare @plain-atom reads are untracked; the batched
-  ;; fallback keeps them live by re-deriving every pass (never stale, just
-  ;; not narrow)
-  (let [state (atom "live")
-        status (fn [{:keys [label]}]
-                 [:text {:padding-x 0} (str label ": " @state)])
-        r (h/root (fn [_] [status {:label "s"}]))]
-    (t/is (str/includes? (str/join "\n" (core/render r 30)) "s: live"))
-    (reset! state "changed")
-    (t/is (str/includes? (str/join "\n" (core/render r 30)) "changed"))))
-
-(t/deftest children-on-leaf-tags-throw
-  (t/is (thrown? Exception (h/render-lines [:text "a" "b"] 10)))
-  (t/is (thrown? Exception (h/render-lines [:spacer 2 [:text "x"]] 10))))
 
 (t/deftest dynamic-border-leaf-renders-colored-rules
   ;; :color-fn as prop map or primary shorthand; the rule fills the width
@@ -385,29 +258,6 @@
       (core/render root 40)
       (t/is (identical? i1 (deref iref)))
       (t/is (= 1 (:applies (engine/counters))) "no re-apply on unchanged props"))))
-
-(t/deftest materialize-ref-compiles-on-demand
-  ;; an element's ref fills during a render pass; a handler that needs the
-  ;; instance before the host painted compiles the tree itself instead of
-  ;; dropping the key (the dialog/selector input-forwarding path)
-  (let [iref (engine/ref)
-        root (h/root (fn [_] [:container {} [:input {:ref iref}]]))]
-    (t/is (nil? (deref iref)) "unrendered tree: the ref is empty")
-    (let [i (h/materialize-ref! root iref)]
-      (t/is (some? i) "materializing compiles the body")
-      (t/is (identical? i (deref iref)) "and fills the ref")
-      (t/is (some? (h/materialize-ref! root iref)) "second call is a plain deref")))
-  ;; an element genuinely absent from the tree stays nil — callers decide
-  (let [iref (engine/ref)
-        present? (atom false)
-        root (h/root (fn [_]
-                       (if (rag/tracked-deref present?)
-                         [:container {} [:input {:ref iref}]]
-                         [:container {} [:text {:text "no field"}]])))]
-    (core/render root 40)
-    (t/is (nil? (deref iref)))
-    (t/is (nil? (h/materialize-ref! root iref)) "absent element → nil")
-    (t/is (nil? (h/materialize-ref! root iref)) "and stays nil, no crash")))
 
 (t/deftest input-tag-focus-is-data
   ;; :focused? is the element's own emphasis flag (cursor + key
@@ -836,45 +686,8 @@
     (t/is (= :babashka (rag/cursor-reset! cur :babashka)))
     (t/is (str/includes? (str/join "\n" (core/render root 20)) "babashka"))))
 
-;; ── root mounting (dsl.md §2.6) ──────────────────────────────────────────
-
-(t/deftest root-mounts-elements-and-fns
-  ;; static element root
-  (let [r (h/root [:text {:padding-x 0 :padding-y 0} "static"])]
-    (t/is (str/includes? (str/join "\n" (core/render r 20)) "static")))
-  ;; fn root re-derives per frame from closures over app atoms (batched)
-  (let [state (atom "v1")
-        r (h/root (fn [_props] [:text {:padding-x 0 :padding-y 0} @state]))]
-    (t/is (str/includes? (str/join "\n" (core/render r 20)) "v1"))
-    (reset! state "v2")
-    (t/is (str/includes? (str/join "\n" (core/render r 20)) "v2")
-          "bare fn roots re-derive on the next pass")))
-
-(t/deftest tracked-bodies-memoize-until-deps-change
-  ;; stage-3 semantics: a body reading reactive inputs through tracked-deref
-  ;; runs ONCE while deps hold, re-runs exactly when one changes. The idle-UI
-  ;; invariant: zero fn bodies when nothing changed.
-  (let [calls (atom 0)
-        s (atom "a")
-        r (h/root (fn [_]
-                    (swap! calls inc)
-                    [:text {:padding-x 0} (rag/tracked-deref s)]))]
-    (core/render r 20)
-    (core/render r 20)
-    (t/is (= 1 @calls) "two identical passes, one body run")
-    (reset! s "b")
-    (core/render r 20)
-    (t/is (= 2 @calls) "dep change re-runs the body")
-    (core/render r 20)
-    (t/is (= 2 @calls) "still clean — no extra runs")))
-
-(t/deftest root-of-seq-tree-renders-all-roots
-  (let [r (h/root [[:text {:padding-x 0 :padding-y 0} "one"]
-                   [:text {:padding-x 0 :padding-y 0} "two"]])]
-    (t/is (= ["one" "two"]
-             (mapv str/trimr (core/render r 10))))))
 ;; ═══════════════════════════════════════════════════════════════════════
-;; Stage 3 — keyed reconcile, refs, disposal, scheduling (dsl.md §2.3–§2.5)
+;; Stage 3 — foreign splicing, container lifecycle and TUI refs
 ;; ═══════════════════════════════════════════════════════════════════════
 
 ;; A FOREIGN component: constructed outside the DSL (no :dsl/meta stamp),
@@ -883,239 +696,9 @@
   (render [_this _width] [(str/trimr @text-atom)])
   (dispose [_this] (reset! disposed? true)))
 
-(t/deftest keyed-reuse-survives-prepending
-  ;; the motivating case: prepending must not rebuild the other keyed
-  ;; siblings — identity rides the key (dsl.md §2.3). Refs are STABLE
-  ;; handles created once, outside the body.
-  (let [ref0 (engine/ref) ref1 (engine/ref) ref2 (engine/ref)
-        refs {0 ref0 1 ref1 2 ref2}
-        msgs (atom [{:id 1 :text "one"} {:id 2 :text "two"}])
-        r (h/root (fn [_]
-                    [:container
-                     (map (fn [{:keys [id text]}]
-                            [:text {:key id :padding-x 0 :padding-y 0
-                                    :ref (refs id)} text])
-                          @msgs)]))]
-    (core/render r 20)
-    (let [one (deref ref1)]
-      (t/is (instance? kmet.tui.components.text.Text one) "ref filled on mount")
-      ;; prepend id 0 — id 1 keeps its instance
-      (swap! msgs (fn [m] (vec (cons {:id 0 :text "zero"} m))))
-      (core/render r 20)
-      (t/is (identical? one (deref ref1))
-            "same key → same record across prepend")
-      ;; remove id 1 entirely → its ref clears, others survive
-      (swap! msgs (fn [m] (vec (remove #(= 1 (:id %)) m))))
-      (core/render r 20)
-      (t/is (nil? (deref ref1)) "removed element cleared its ref")
-      (t/is (some? (deref ref0)) "survivor's ref still filled"))))
-
-(t/deftest unkeyed-siblings-match-in-order-and-reuse
-  ;; one bucket per match-kind is consumed in order (i-th desired ↔ i-th
-  ;; previous, the bucket-cursor contract): an unchanged re-derive reuses
-  ;; every instance without constructing, and a shrink keeps the head while
-  ;; the removed tail clears its ref
-  (let [refs (mapv (fn [_] (engine/ref)) (range 4))
-        n (atom 4)
-        r (h/root (fn [_]
-                    [:container
-                     (map-indexed (fn [i _]
-                                    [:text {:padding-x 0 :padding-y 0
-                                            :ref (refs i)}
-                                     (str "row" i)])
-                                  (range @n))]))]
-    (core/render r 20)
-    (let [live (mapv deref refs)]
-      (t/is (every? some? live) "all four rows mounted")
-      (engine/reset-counters!)
-      (core/render r 20)
-      (t/is (zero? (:constructs (engine/counters)))
-            "an unchanged pass constructs nothing (every sibling reused)")
-      (t/is (zero? (:disposals (engine/counters))))
-      (reset! n 2)
-      (core/render r 20)
-      (t/is (identical? (nth live 0) (deref (refs 0)))
-            "the surviving head kept its instance")
-      (t/is (identical? (nth live 1) (deref (refs 1))))
-      (t/is (nil? (deref (refs 2))) "the removed tail cleared its ref"))))
-
-(t/deftest metadata-key-behaves-as-a-key
-  ;; reagent-style ^{:key k} on the element vector, as an alternative to the
-  ;; :key prop — same reuse contract, same duplicate detection
-  (let [refs {0 (engine/ref) 1 (engine/ref)}
-        msgs (atom [1])
-        r (h/root (fn [_]
-                    [:container
-                     (map (fn [id]
-                            ^{:key id} [:text {:padding-x 0 :padding-y 0
-                                               :ref (refs id)} (str "m" id)])
-                          @msgs)]))]
-    (core/render r 20)
-    (let [one (deref (refs 1))]
-      (t/is (instance? kmet.tui.components.text.Text one))
-      ;; prepend id 0: the metadata-keyed survivor keeps its instance
-      (swap! msgs (fn [m] (vec (cons 0 m))))
-      (core/render r 20)
-      (t/is (identical? one (deref (refs 1)))
-            "metadata key survives a prepend like a :key prop")
-      (t/is (= ["m0" "m1"] (mapv str/trimr (core/render r 20))))
-      (t/is (some? (deref (refs 0))) "new metadata-keyed sibling mounted")
-      ;; metadata keys participate in duplicate detection
-      (t/is (thrown-with-msg?
-             Exception #"duplicate :key"
-             (h/render-lines
-              [:container
-               ^{:key :a} [:text {:padding-x 0 :padding-y 0} "1"]
-               ^{:key :a} [:text {:padding-x 0 :padding-y 0} "2"]]
-              10))))))
-
-(t/deftest metadata-key-props-win-and-fn-components-take-it-too
-  (t/testing "an explicit :key prop wins over the metadata"
-    ;; both siblings are keyed :a once the metadata loses, so the props key
-    ;; must be the one in effect for the duplicate to be detected
-    (t/is (thrown-with-msg?
-           Exception #"duplicate :key"
-           (h/render-lines
-            [:container
-             ^{:key :meta} [:text {:key :a :padding-x 0 :padding-y 0} "1"]
-             [:text {:key :a :padding-x 0 :padding-y 0} "2"]]
-            10))))
-  (t/testing "fn component invocations are keyed by metadata as well"
-    (let [inits (atom [])
-          kid (fn [{:keys [id]}]
-                (with-let [_ (swap! inits conj id)]
-                  [:text {:padding-x 0 :padding-y 0} (str "k" (name id))]))
-          ids (atom [:b :a])
-          r (h/root (fn [_]
-                      [:container
-                       (map (fn [id] ^{:key id} [kid {:id id}]) @ids)]))]
-      (t/is (= ["kb" "ka"] (mapv str/trimr (core/render r 20))))
-      (t/is (= #{:a :b} (set @inits)) "one instance per key")
-      ;; reverse: the reorder must be visible AND must not remount (each
-      ;; with-let init runs once per instance, so a count of 2 means both
-      ;; instances survived the reorder)
-      (swap! ids (fn [v] (vec (reverse v))))
-      (t/is (= ["ka" "kb"] (mapv str/trimr (core/render r 20)))
-            "the reorder took effect")
-      (t/is (= 2 (count @inits)) "reorder reused the fn instances — no re-init"))))
-
 ;; ═══════════════════════════════════════════════════════════════════════
 ;; The unchanged-subtree skip (tui.md §2.3)
 ;; ═══════════════════════════════════════════════════════════════════════
-
-(t/deftest unchanged-tree-takes-the-skip
-  ;; an uncached body re-derives per pass (§2.5); an =-equal tree keeps the
-  ;; reconciled children instead of re-parsing and re-diffing the subtree
-  (let [r (h/root (fn [_]
-                    [:v-stack {:gap 0}
-                     [:text {:padding-x 0 :padding-y 0} "static"]
-                     [:box {:padding-x 0 :padding-y 0}
-                      [:container {}
-                       [:text {:padding-x 0 :padding-y 0} "deep"]]]]))]
-    (core/render r 30)
-    (engine/reset-counters!)
-    (core/render r 30)
-    (t/is (= 1 (:skips (engine/counters))) "one skip per unchanged component root")
-    (t/is (zero? (:reuses (engine/counters))) "the subtree was never walked")
-    (t/is (zero? (:constructs (engine/counters))))
-    (t/is (zero? (:disposals (engine/counters))))
-    (t/is (= 1 (:bodies-run (engine/counters))) "the body still re-derived")))
-
-(t/deftest changed-child-diffs-unchanged-siblings-skip
-  ;; a change inside one branch still walks the tree; an unchanged sibling
-  ;; container takes the skip at its own level and keeps its instances
-  (let [stable (engine/ref)
-        label (atom "a")
-        r (h/root (fn [_]
-                    [:v-stack {:gap 0}
-                     [:container {}
-                      [:text {:padding-x 0 :padding-y 0 :ref stable} "stable"]]
-                     [:text {:padding-x 0 :padding-y 0}
-                      (rag/tracked-deref label)]]))]
-    (t/is (= "stablea" (apply str (mapv str/trimr (core/render r 20)))))
-    (let [s1 (deref stable)]
-      (engine/reset-counters!)
-      (reset! label "b")
-      (t/is (= "stableb" (apply str (mapv str/trimr (core/render r 20)))))
-      (t/is (identical? s1 (deref stable))
-            "the skipped container kept its child")
-      (t/is (= 1 (:skips (engine/counters))) "the unchanged container skipped")
-      (t/is (pos? (:constructs (engine/counters))) "the changed leaf rebuilt")
-      (t/is (pos? (:disposals (engine/counters)))))))
-
-(t/deftest metadata-key-change-defeats-the-skip
-  ;; ^{:key k} is identity; =-equal content with a changed key must remount,
-  ;; not ride the skip (clojure.core/= ignores metadata)
-  (let [k (atom 0)
-        r (h/root (fn [_]
-                    ^{:key (rag/tracked-deref k)}
-                    [:text {:padding-x 0 :padding-y 0} "same"]))]
-    (core/render r 20)
-    (let [t1 (:c (first @(:kids r)))]
-      (engine/reset-counters!)
-      (swap! k inc)
-      (core/render r 20)
-      (t/is (not (identical? t1 (:c (first @(:kids r)))))
-            "a metadata key change must not keep the old instance")
-      (t/is (pos? (:disposals (engine/counters)))))))
-
-(t/deftest ref-survives-a-key-change-remount
-  ;; diff-items constructs the keyed remount (filling the ref) before
-  ;; retiring the leftover; the retire must not clear a handle that now
-  ;; points at the fresh instance
-  (let [r (engine/ref)
-        k (atom 0)
-        root (h/root (fn [_] [:text {:key (rag/tracked-deref k) :ref r
-                                     :padding-x 0 :padding-y 0} "same"]))]
-    (core/render root 20)
-    (let [t1 (deref r)]
-      (t/is (some? t1))
-      (swap! k inc)
-      (core/render root 20)
-      (let [t2 (deref r)]
-        (t/is (some? t2) "the remount's ref stayed filled")
-        (t/is (not (identical? t1 t2)) "and points at the new instance")
-        (core/render root 20)
-        (t/is (identical? t2 (deref r)) "and stays filled on later passes")))))
-
-(t/deftest ref-handles-swapped-between-elements
-  ;; two live elements trading handles: the first element's stale-handle
-  ;; clear must not wipe the handle it just handed to the second
-  (let [r1 (engine/ref)
-        r2 (engine/ref)
-        swapped (atom false)
-        root (h/root (fn [_]
-                       (let [swap? (rag/tracked-deref swapped)]
-                         [:container {}
-                          [:text {:key :a :ref (if swap? r2 r1)
-                                  :padding-x 0 :padding-y 0} "A"]
-                          [:text {:key :b :ref (if swap? r1 r2)
-                                  :padding-x 0 :padding-y 0} "B"]])))]
-    (core/render root 20)
-    (let [a1 (deref r1)
-          b1 (deref r2)]
-      (t/is (and (some? a1) (some? b1)) "both handles filled on mount")
-      (reset! swapped true)
-      (core/render root 20)
-      (t/is (identical? (deref r1) b1) "r1 followed the swap to B")
-      (t/is (identical? (deref r2) a1) "r2 followed the swap to A")
-      (core/render root 20)
-      (t/is (identical? (deref r1) b1) "and both stay filled")
-      (t/is (identical? (deref r2) a1)))))
-
-(t/deftest abandoned-ref-handle-still-clears
-  ;; the guard must not disable clearing: an element that drops its :ref
-  ;; while staying mounted releases the handle it owned
-  (let [r (engine/ref)
-        show? (atom true)
-        root (h/root (fn [_] [:text {:key :x
-                                     :ref (when (rag/tracked-deref show?) r)
-                                     :padding-x 0 :padding-y 0} "x"]))]
-    (core/render root 20)
-    (t/is (some? (deref r)))
-    (reset! show? false)
-    (core/render root 20)
-    (t/is (nil? (deref r)) "the element dropping its handle clears it")))
 
 (t/deftest equal-children-still-apply-container-props
   ;; the skip covers children only: a changed STRUCTURAL prop still patches
@@ -1145,19 +728,6 @@
       (t/is (= 1 (:skips (engine/counters))) "the equal tree skipped the diff")
       (t/is (not= narrow wide) "lines still reflowed at the new width"))))
 
-(t/deftest skipped-subtree-still-updates-tracked-fn-children
-  ;; the skip is not a render freeze: a fn child's own dep change still
-  ;; re-derives through its reaction while the parent tree skips its diff
-  (let [s (atom "a")
-        kid (fn [_] [:text {:padding-x 0 :padding-y 0}
-                     (rag/tracked-deref s)])
-        r (h/root (fn [_] [:container {} [kid {}]]))]
-    (t/is (= "a" (apply str (mapv str/trimr (core/render r 20)))))
-    (engine/reset-counters!)
-    (reset! s "b")
-    (t/is (= "b" (apply str (mapv str/trimr (core/render r 20)))))
-    (t/is (= 1 (:skips (engine/counters))) "the unchanged parent skipped its diff")))
-
 (t/deftest removed-keyed-children-are-disposed-root-teardown-cascades
   (let [log (atom [])
         ids (atom [1 2])
@@ -1178,26 +748,6 @@
     ;; root teardown disposes the rest through the container cascade
     (protocols/dispose r)
     (t/is (contains? (set @log) [:dispose 2]))))
-
-(t/deftest foreign-records-reused-never-disposed
-  (let [disposed (atom false)
-        foreign (map->ForeignText {:text-atom (atom "f")
-                                   :cache (atom nil)
-                                   :disposed? disposed})
-        shown (atom true)
-        r (h/root (fn [_]
-                    [:container (when @shown foreign)]))]
-    (t/is (str/includes? (str/join "\n" (core/render r 20)) "f"))
-    (t/is (false? @disposed) "still mounted")
-    ;; same instance reused while present
-    (t/is (str/includes? (str/join "\n" (core/render r 20)) "f"))
-    ;; removal takes it out of the tree but must NOT dispose it
-    (reset! shown false)
-    (core/render r 20)
-    (t/is (false? @disposed) "foreign record left to its owner")
-    ;; teardown of the root doesn't reach it either
-    (protocols/dispose r)
-    (t/is (false? @disposed))))
 
 (t/deftest foreign-child-survives-container-teardown
   ;; A foreign component still mounted in a DSL container must not be
@@ -1223,17 +773,6 @@
     (reset! shown false)
     (core/render r 20)
     (t/is (false? @disposed) "removing the container must not dispose its foreign child")))
-
-(t/deftest dispose-tree-clears-refs
-  (let [root-ref (engine/ref)
-        child-ref (engine/ref)
-        frame (h/compile-tree [:container {:ref root-ref}
-                               [:text {:ref child-ref :padding-x 0 :padding-y 0} "x"]])]
-    (t/is (some? @root-ref))
-    (t/is (some? @child-ref))
-    (h/dispose-tree! frame)
-    (t/is (nil? @root-ref) "root ref cleared on full tree dispose")
-    (t/is (nil? @child-ref) "child ref cleared on full tree dispose")))
 
 (t/deftest reified-components-pass-through-with-identity
   ;; the record splice's sibling: a hand-rolled (reify IComponent) — the
@@ -1285,72 +824,12 @@
     (t/is (thrown-with-msg? Exception #"cannot compile tree node"
                             (h/render-lines :a-keyword 20)))))
 
-(t/deftest duplicate-keys-throw
-  (t/is (thrown-with-msg? Exception #"duplicate :key"
-                          (h/render-lines
-                           [:container
-                            [:text {:key :a :padding-x 0 :padding-y 0} "1"]
-                            [:text {:key :a :padding-x 0 :padding-y 0} "2"]]
-                           10))))
-
-(t/deftest leaf-prop-change-rebuilds-equal-props-reuse
-  ;; display leaves rebuild when props change (identity-free); equal props
-  ;; keep the instance for free
-  (let [txt (atom "a")
-        ref (engine/ref)
-        r (h/root (fn [_]
-                    [:container
-                     [:text {:key :t :padding-x 0 :padding-y 0 :ref ref}
-                      @txt]]))]
-    (core/render r 10)
-    (let [i1 (deref ref)]
-      (reset! txt "b")
-      (core/render r 10)
-      (let [i2 (deref ref)]
-        (t/is (not (identical? i1 i2)) "changed content → new instance")
-        (core/render r 10)
-        (t/is (identical? i2 (deref ref))
-              "unchanged pass reuses the instance")))))
-
 (t/deftest body-sees-width-dynamic
   (let [r (h/root (fn [_] [:text {:padding-x 0} (str "w" h/*width*)]))]
     (t/is (str/includes? (str/join "\n" (core/render r 30)) "w30"))))
 
-(t/deftest dep-change-schedules-a-frame-through-the-hook
-  ;; §3.4 pulled forward with ComponentFn: the dep-handler invokes the
-  ;; :auto-run? callback ON THE MUTATOR'S THREAD the moment a dependency
-  ;; changes by = (Reagent's component path), so idle UIs wake up without
-  ;; any other frame source. Default no-op keeps headless use pure.
-  (let [s (atom 0)
-        fired (atom 0)
-        r (h/root (fn [_] [:text {:padding-x 0} (str (rag/tracked-deref s))]))]
-    (core/render r 20)
-    (component/register-frame-hook! ::test-hook #(swap! fired inc))
-    (try
-      (reset! s 1)
-      (t/is (= 1 @fired) "dep change fires the hook immediately")
-      ;; callback scheduling never enqueues — the body reruns at the next
-      ;; render's deref, and no further dep changes means no more pokes
-      (rag/flush!)
-      (t/is (= 1 @fired) "flush adds nothing (nothing was queued)")
-      (t/is (str/includes? (str/join "\n" (core/render r 20)) "1")
-            "next render brought the reaction current")
-      (t/is (= 1 @fired) "rendering itself does not poke the hook")
-      (finally
-        (component/unregister-frame-hook! ::test-hook)))))
-
-(t/deftest counters-track-bodies-and-cache-hits
-  (engine/reset-counters!)
-  (let [s (atom "x")
-        r (h/root (fn [_] [:text {:padding-x 0} (rag/tracked-deref s)]))]
-    (core/render r 20)
-    (t/is (= 1 (:bodies-run (engine/counters))))
-    (core/render r 20)
-    (t/is (= 1 (:bodies-run (engine/counters))) "clean pass skipped the body")
-    (t/is (= 1 (:bodies-skipped (engine/counters))) "counted as cache hit")))
-
 ;; ═══════════════════════════════════════════════════════════════════════
-;; Stage-3 review pass — edge-case pins (dsl.md review notes)
+;; Container/stack prop patches and TUI edge cases
 ;; ═══════════════════════════════════════════════════════════════════════
 
 (t/deftest stack-entry-opts-update-inner-identity-preserved
@@ -1372,84 +851,6 @@
         (t/is (identical? (stack/entry-component e1)
                           (stack/entry-component e2))
               "inner survived the opts change")))))
-
-(t/deftest same-fn-twice-with-keys-independent-state
-  ;; two instances of one fn element, keyed apart, keep SEPARATE with-let
-  ;; state slots (each wrapper has its own store). The bodies are UNTRACKED
-  ;; (no reactive reads) so the valve re-runs them every pass — three
-  ;; renders, three increments EACH, independently: a shared slot would
-  ;; show interleaved counts instead.
-  (let [r (h/root (fn [_]
-                    [:container
-                     [(fn [{:keys [n]}]
-                        (with-let [hits (atom 0)]
-                          (swap! hits inc)
-                          [:text {:padding-x 0} (str n "=" @hits)]))
-                      {:key :a :n "a"}]
-                     [(fn [{:keys [n]}]
-                        (with-let [hits (atom 0)]
-                          (swap! hits inc)
-                          [:text {:padding-x 0} (str n "=" @hits)]))
-                      {:key :b :n "b"}]]))]
-    (core/render r 20)
-    (core/render r 20)
-    (let [out (str/join "\n" (core/render r 20))]
-      (t/is (str/includes? out "a=3") "first instance counted its own passes")
-      (t/is (str/includes? out "b=3") "second instance counted its own passes"))))
-
-(t/deftest mid-run-invalidation-convergence-survives-with-let
-  ;; a dep written DURING the body makes run-sync! loop; each iteration
-  ;; begins a new pass over the store — the double-use guard must not
-  ;; fire for the SAME expansion site across convergence iterations
-  (let [log (atom [])
-        src (atom 0)
-        widget (fn [_props]
-                 (with-let [_ (swap! log conj :init)]
-                   (rag/tracked-deref src)
-                   ;; write a tracked dep while the body runs:
-                   ;; forces exactly one convergence re-run
-                   (when (zero? @src) (reset! src 1))
-                   [:text {:padding-x 0} "x"]))
-        r (h/root (fn [_] [:container [widget {}]]))]
-    (core/render r 20)
-    (t/is (= [:init] @log) "one init despite the convergence re-run")
-    (t/is (str/includes? (str/join "\n" (core/render r 20)) "x"))))
-
-(t/deftest replaced-ref-handles-are-cleared
-  ;; a ref the element stops declaring is abandoned: the old handle must
-  ;; clear, or it would deref a live component forever (inline refs are
-  ;; the anti-pattern, but neither abandon path may leave a stale handle)
-  (let [r1 (engine/ref)
-        r2 (engine/ref)
-        n (atom 0)
-        root (h/root (fn [_] [:text {:padding-x 0
-                                     :ref (if (even? @n) r1 r2)} "x"]))]
-    (core/render root 10)
-    (t/is (some? @r1))
-    (t/is (nil? @r2))
-    (reset! n 1)
-    (core/render root 10)
-    (t/is (nil? @r1) "the replaced handle cleared")
-    (t/is (some? @r2) "the new handle filled")
-    ;; re-passing the SAME handle is the hoisted pattern — no churn, still
-    ;; filled on every pass
-    (core/render root 10)
-    (t/is (some? @r2)))
-  ;; and dropping the ref prop entirely clears it too
-  (let [r (engine/ref)
-        n (atom 0)
-        root (h/root (fn [_] (if (zero? @n)
-                               [:text {:padding-x 0 :ref r} "x"]
-                               [:text {:padding-x 0} "x"])))]
-    (core/render root 10)
-    (t/is (some? @r))
-    (reset! n 1)
-    (core/render root 10)
-    (t/is (nil? @r) "the dropped handle cleared")
-    ;; the element's later removal still clears the remembered handle
-    (reset! n 0)
-    (core/render root 10)
-    (t/is (some? @r))))
 
 (t/deftest container-structural-props-are-live
   ;; the §4 props/state migration via the apply path: a changed structural
@@ -1535,86 +936,7 @@
     (core/render root 10)
     (t/is (false? @(:follow-end?-atom (deref sref))))))
 
-(t/deftest string-children-survive-second-pass
-  ;; Stage 3 review find: a matched ::string item fell into the passthrough
-  ;; branch of reuse-or-build, which installed a NIL child (the parsed
-  ;; string has no :c) — the text silently vanished on every pass after
-  ;; the first. Strings are display leaves: rebuild on change, keep when
-  ;; equal.
-  (let [r (h/root (fn [_] [:container [:v-stack "hello"]]))]
-    (t/is (str/includes? (str/join "\n" (core/render r 40)) "hello")
-          "first pass renders")
-    (t/is (str/includes? (str/join "\n" (core/render r 40)) "hello")
-          "second pass keeps the string child")))
-
-(t/deftest string-children-update-and-computed-strings-rebuild
-  (let [txt (atom "hello")
-        r (h/root (fn [_] [:v-stack
-                           "static"
-                           (when-some [t @txt] [:text {:padding-x 0} t])
-                           (str "count-" (count @txt))]))]
-    (core/render r 40)
-    (reset! txt "hi!")
-    (let [lines (str/join "\n" (core/render r 40))]
-      (t/is (str/includes? lines "static") "unchanged sibling kept")
-      (t/is (str/includes? lines "hi!") "text element updated")
-      (t/is (str/includes? lines "count-3") "computed string rebuilt")
-      (t/is (not (str/includes? lines "count-5")) "stale computed string gone"))))
-
-(t/deftest bare-ref-as-primary-value-throws
-  ;; [:widget (engine/ref)] missing the props map — every other child position
-  ;; rejects refs; the primary slot must not swallow one either
-  (t/is (thrown-with-msg? Exception #"missing|did you mean \[text"
-                          (h/render-lines [:text (engine/ref)] 10)))
-  (t/is (thrown? Exception (h/render-lines [:container [(engine/ref)]] 10))))
-
-(t/deftest props-only-bodies-rederive-tracked-bodies-memoize
-  ;; the valve contract, both sides: framework reads (props/ctree) are
-  ;; EXEMPT from dependency counting, so a body whose ONLY inputs are
-  ;; props has zero real deps and re-derives every pass (correctness
-  ;; first — an untracked read anywhere must never poison the cache;
-  ;; per-frame re-derivation is the documented batched fallback). A body
-  ;; reading app state through tracked-deref/cursors/slices HAS a real
-  ;; dep and memoizes until it changes.
-  (engine/reset-counters!)
-  (let [r (h/root (fn [{:keys [label]}]
-                    [:text {:padding-x 0} label]))]
-    (core/render r 20)
-    (core/render r 20)
-    (t/is (= 2 (:bodies-run (engine/counters))) "props-only: rederived")
-    (t/is (zero? (:bodies-skipped (engine/counters))) "nothing cached"))
-  (engine/reset-counters!)
-  (let [s (atom "x")
-        r (h/root (fn [_] [:text {:padding-x 0} (rag/tracked-deref s)]))]
-    (core/render r 20)
-    (core/render r 20)
-    (t/is (= 1 (:bodies-run (engine/counters))) "tracked: ran once")
-    (t/is (= 1 (:bodies-skipped (engine/counters))) "tracked: cached")))
-
 ;; ── stage-3 review fixes ──────────────────────────────────────────────────
-
-(t/deftest keyed-element-switching-kind-remounts
-  ;; same :key, different element kind: remount (React semantics), not a
-  ;; crash — the keyed bucket carries the kind, so a host↔fn switch under
-  ;; one key retires + constructs instead of reusing across kinds
-  (let [sw (atom false)
-        disposed (atom false)
-        myfn (fn [_]
-               (with-let [] (finally (reset! disposed true)))
-               [:text {:padding-x 0} "FN"])
-        r (h/root (fn [_]
-                    [:container {}
-                     (if @sw
-                       [:box {:key "k"} [:text {:padding-x 0} "BOX"]]
-                       [myfn {:key "k"}])]))]
-    (t/is (str/includes? (str/join "\n" (core/render r 40)) "FN"))
-    (reset! sw true)
-    (let [out (str/join "\n" (core/render r 40))]
-      (t/is (str/includes? out "BOX") "kind switch renders the new element")
-      (t/is @disposed "the retired fn instance was disposed"))
-    (reset! sw false)
-    (t/is (str/includes? (str/join "\n" (core/render r 40)) "FN")
-          "switching back remounts instead of crashing")))
 
 (t/deftest entry-map-first-child-is-child-not-props
   ;; {:component c} in the first slot is a stack ENTRY, not a props map —

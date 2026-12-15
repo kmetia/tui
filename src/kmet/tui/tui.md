@@ -192,67 +192,18 @@ and the known differences from JLine, are in §16.
 
 ### 2.1 Syntax — Hiccup vectors
 
-Trees are plain data plus whatever code you want, evaluated once per
-re-render:
+Engine-level tree syntax, child normalization, keys and validation are
+documented in the hikap package README (`kmet.hikap.core`). TUI specifics:
 
-```clojure
-[:box {:padding-x 1}
- [:text "hi"]
- (when-let [s @status] [:status-line s])   ;; nil → skipped
- existing-component                        ;; mounted components pass through
-                                          ;; (records and reified IComponents)
- ;; seqs get spliced — always key spliced children, or prepending an
- ;; item rebuilds every unkeyed sibling after it (either spelling works):
- (map #(vector :text {:key (:id %) :text (:content %)}) msgs)
- (map (fn [m] ^{:key (:id m)} [:text (:content m)]) msgs)]
-```
-
-A tree becomes live only through `hiccup/root` (§2.6) — there is no other
-public entry point.
-
-Children rules:
-
-| child | result |
-|---|---|
-| `nil` | skipped — this is the `when`/`when-let`/`if` support, free |
-| string | compiled to a Text (the tag's `:primary` shorthand, §2.2) |
-| record | passed through as-is (identity preserved; never disposed by reconcile — ownership stays with whoever created it) |
-| reified/deftype'd `IComponent` | same as records — spliced foreign, never disposed (bb caveat: `satisfies?` can miss reifies from other evaluation contexts even though dispatch works on them, so detection is best-effort; hand the dock records — ui-custom wraps duck-typed maps in a CustomDialogAdapter for exactly this reason) |
-| seq | spliced (each element treated as a child) |
-| stack-entry map (VStack/HStack) | passed through as-is |
-
-Tags are keywords from the closed tag table (§2.2), function heads
-(`[status-area {:mode :normal}]` is valid Reagent-style usage), or
-**aliases**: a qualified keyword resolves through the `kmet.hikap.alias`
-registry (§2.9) to a named tag-level component — the one way to add a
-reusable tag without touching the host table. A keyword the rendering
-backend declares as a host tag is never an alias, qualified or not (the
-TUI names its tags unqualified; kmet.tk's sets are `:tk/…` and `:ttk/…`).
-Two more normalizer rules keep call sites terse:
-
-- **Props map optional** — `[:v-stack child…]` compiles with `{}`; the map
-  slot is needed only when props exist (`:key`, `:ref`, options).
-- **A fn component may return a seq of roots** — spliced where the element
-  sits (the fragment equivalent), for wrappers that must not introduce a
-  Box/VStack node into layout.
-
-**Keys** identify a child across passes (§2.3) and can be written either way:
-
-```clojure
-[:text {:key (:id m) :text (:content m)}]      ;; :key prop
-^{:key (:id m)} [:text (:content m)]           ;; element metadata (reagent-style)
-```
-
-The prop wins when both are given. On a fn head the metadata sits on the
-vector the same way (`^{:key id} [row-comp {:item item}]`). Metadata on a
-non-vector child (a record, a string, a stack entry) is ignored — those
-match by identity or kind.
-
-Validation fails loudly: unknown tags throw with a did-you-mean suggestion
-(`:txt` → did-you-mean `:text`), unregistered aliases throw listing the
-registered ones (§2.9), children on a leaf tag throw, duplicate `:key`s
-throw, stack-entry maps outside a stack tag throw, keyword children
-throw.
+- Host tags are the closed TUI tag table (§2.2), unqualified; `kmet.tk`
+  uses qualified `:tk/…` / `:ttk/…` host tags. Function heads and aliases
+  (§2.9) work as in the engine.
+- `:v-stack` / `:h-stack` accept stack-entry maps (`{:component c …}`)
+  spliced as children or directly; an entry map directly after the tag is a
+  child, never props.
+- Widget rows spliced from data are keyed (`^{:key id}` or `:key` prop) so
+  prepends reuse siblings.
+- Unknown TUI tags get the backend's fuzzy did-you-mean over the tag table.
 
 ### 2.2 Host elements — the tag table
 
@@ -331,121 +282,45 @@ symbol resolution would couple the DSL to caller namespaces.
 
 ### 2.3 Compile + reconcile — the keyed diff
 
-The reconciler is React's render pass, recursive and keyed — **one
-reconciler per component, not global**:
+Engine reconciliation — key/meta matching, keyed host/alias/fn rules,
+ownership, unchanged-subtree skip, disposal and `:apply` — is specified in
+the hikap package README (`kmet.hikap.core`). TUI backend specifics:
 
-```clojure
-;; per component: diff desired tree against previous children
-(hiccup/reconcile! children-atom tree)
-```
+Matched TUI children get their props re-applied wholesale; containers never
+rebuild. A host tag with `:apply` in its tag-table spec patches changed
+props onto the live instance (`bump! :applies`). `prop-updater` builds each
+tag's `:apply` from a declarative plan: `:rebuild` keys (compared in
+constructed form; a change declines the patch), `:patch` setter specs
+(called when the coerced prop changed), `:always` configuration setters, and
+optional `:custom` state-write-through gates. Two rules govern the patch:
+structural props (listed in §2.2) compare in constructed form — nil and its
+default are the same; state-carrying props (`:value`, `:cursor`, `:text`,
+`:items`, `:expanded?`) write only when changed from the previous pass's
+props AND differing from live state, coerced as construction coerces (nil ⇒
+default; nil `:cursor` is unmanaged). Callbacks (`:on-change`, `:on-submit`,
+`:on-escape`, ...) are configuration and re-apply on every patch. An
+`:items` change is a refresh: the typed filter/query and selection survive
+(the resetting `select-list-set-items!` / `settings-list-set-items!` default
+is the imperative variant). The stamp's recorded props re-point at the
+applied map so the next equal pass is the plain reuse fast path.
 
-Matching: the `:key` prop wins; fallback is match-kind (tag / fn value /
-record payload / string). A keyed host tag or alias change remounts; a
-keyed fn component keeps its wrapper (and `with-let` state) and swaps its
-body fn, invalidating its cached reaction (a fresh inline closure each pass
-therefore re-runs that component; hoist fn components for memoization). Within a match-kind, unkeyed
-siblings are consumed in order (i-th desired ↔ i-th previous, through an
-O(1) bucket cursor) — so reuse is position-stable only by key. Reorder by
-key = reuse (like React), so stateful subtrees (editors, `with-let` state,
-caches) survive reorders. Keys may also come from element metadata (§2.1).
-Matched children get their props re-applied wholesale — `(reset! (:props c) props)`
-— so **every prop is live**: equal values no-op (memoized children for
-free), changed values re-apply. Unmatched previous children are **disposed**
-(children-first contract, §5.1).
+Containers reconcile children in place and patch structural props through
+their total `:apply` (`:box` padding/bg, `:v-stack`/`:h-stack` gap, `:h-stack`
+align, every `:scroll-view` prop); a container tag without `:apply` keeps its
+structural props as constructed. Containers are constructed empty and filled
+through per-tag child lenses; TUI lenses delegate to public component
+accessors (`box-children`/`box-set-children!`,
+`container-children`/`container-set-children!`,
+`stack-children`/`stack-set-children!`,
+`scroll-view-children`/`scroll-view-set-children!`).
 
-Ownership rides the `:dsl/meta` stamp: everything the DSL constructs carries
-it; foreign records spliced into trees never do and are never disposed.
-Disposing an owned container first detaches its children through the tag
-lens (owned descendants are retired by the engine; foreign children are
-simply removed), then releases the container itself; a full component
-dispose also clears its refs and retained child/tree state.
-Display leaves (Text/Markdown/Spacer/string) with changed props are rebuilt
-rather than mutated — identity-free, their caches absorb rendering;
-containers and fn components keep identity across passes. A host tag with
-an `:apply` in its tag-table spec takes a third path: the changed props are
-patched onto the live instance (setter calls, `bump! :applies` — §11's
-counters) and the instance is kept; only a falsy return rebuilds. In
-`kmet.tui.hikap`, `prop-updater` builds each tag's `:apply` from a
-declarative plan: `:rebuild` keys (compared in constructed form; a change
-declines the patch), `:patch` setter specs (called when the coerced prop
-changed), `:always` configuration setters, and optional `:custom`
-state-write-through gates. Two rules govern the patch. First, the tag's STRUCTURAL props (§2.2 lists
-which) are checked in their constructed form — a nil prop and its default
-are the same component — and decline the patch when they differ. Second, a
-STATE-CARRYING prop (`:value`, `:cursor`, `:text`, `:items`, `:expanded?`)
-is written through only when it changed from the previous pass's props AND
-differs from the live value, coerced the way construction coerces it
-(nil ⇒ the default; a nil `:cursor` is unmanaged and never written, at
-construction or on a patch); an unchanged prop never overwrites live
-state, so a keystroke or a ref-driven toggle survives an unrelated prop
-change, while a prop that did change wins. Callbacks (`:on-change`,
-`:on-submit`, `:on-escape`, ...) are configuration, not state — they are
-re-applied on every patch. An `:items` change is a REFRESH of the same
-list, not a wholesale replacement: the typed filter/query and the
-selection position survive it (the resetting `select-list-set-items!` /
-`settings-list-set-items!` default is the imperative variant, for a
-genuinely new list). The stamp's recorded props are re-pointed at the
-applied map, so the next equal pass is the plain reuse fast path again.
-
-**Containers have their own rule**: they never take the rebuild branch —
-a fresh construct starts with an empty child pool, so the whole subtree
-(and every descendant's state) would be lost. A container instead always
-reconciles its children in place and patches its structural props through
-its `:apply` (`:box` padding/bg, `:v-stack`/`:h-stack` gap, `:h-stack`
-align, every `:scroll-view` prop) — the §4 props/state migration, landed.
-A container `:apply` is therefore TOTAL; a container tag without one keeps
-its structural props as constructed (the pre-migration behavior).
-One mechanism fills everything: containers are constructed empty and
-filled by the same keyed diff through per-tag children lenses.
-
-**An =-equal subtree is never re-parsed or re-diffed.** Both levels keep
-the raw input from the pass that produced the live instances — a
-`ComponentFn` remembers the tree its body returned (in `last-tree`), a
-container its raw child nodes (on the stamp) — and when the next pass's
-input is `unchanged-tree?` (=-equal, with matching `^{:key}` metadata:
-clojure.core/= ignores metadata and a key is identity) the diff is
-skipped and the instances are kept. The body still runs (an uncached one
-re-derives every pass, §2.5); only the parse, diff and item allocation
-are saved — a static 4000-node tree re-derived 200 times costs ~6.7
-ms/pass instead of ~35 ms, while a tree that genuinely changed pays one
-extra `=` walk (worst case ~5% at 4000 nodes when only the last node
-changed; usually the walk fails early). Items still render at the pass's
-width: this is a diff skip, never a render cache. A fresh fn literal in
-props defeats the comparison — the same hoisting rule as prop
-memoization. `bump! :skips` counts the fast path (§11).
-
-**Duplicate `:key`s throw at reconcile** — two spliced siblings sharing a
-key makes reuse undefined; throwing beats a silently vanishing subtree.
+Display leaves such as Text/Markdown/Spacer/string rebuild on changed props
+rather than patching; their caches absorb rendering.
 
 ### 2.4 Refs — the imperative escape hatch
 
-Focus, editor text access and scrolling are imperative calls on concrete
-records. A tree that declares such an element reaches its instantiated
-record through a ref — a second pseudo-prop beside `:key`:
-
-```clojure
-(def editor-ref (kmet.hikap.core/ref))
-
-[:editor-container {:ref editor-ref}]
-
-;; elsewhere — an event handler or effect, never a render body:
-(tui/tui-set-focus t @editor-ref)
-```
-
-Rules:
-
-- refs are created with `(kmet.hikap.core/ref)`; reconcile fills them on construct
-  and clears them when the element is disposed — or when the element stops
-  declaring that handle (a replaced or dropped `:ref` prop), so an
-  abandoned handle never derefs a live component; treat as read-only.
-  Clearing is guarded: a handle is cleared only while it still points at
-  the element letting it go, so a keyed remount (the fresh instance is
-  constructed before the old one is retired) or a handle handed to another
-  element survives the old holder's exit.
-- deref only outside render bodies (handlers, effects): nil until first
-  reconcile constructs the element;
-- one ref per element instance — sharing across two elements means
-  last-mount wins.
+Ref handle rules (creation, filling, guarded clearing, abandonment, one ref
+per instance) are in the hikap package README (`kmet.hikap.core`).
 
 **`:focused?` — focus emphasis as data.** A focusable element also takes a
 `:focused?` prop: the flag that drives its own *emphasis* (an input's
@@ -490,83 +365,36 @@ how the wrapper reaches it:
 
 ### 2.5 Fn components — ComponentFn
 
-A plain fn used as a tag head is wrapped in a ComponentFn record whose body
-runs inside a reaction: dependencies auto-discovered at deref time, re-runs
-queued to the frame flush, notification only when the output changes by `=`.
-An idle UI runs zero bodies.
+The `ComponentFn` contract, three forms, dependency discovery, memoization
+and granularity guidance live in the hikap package README.
 
-- **Props re-applied on reuse** via reset!; equal-value resets no-op.
-- **Reconciliation is bounded**: per component's direct children — there is
-  no whole-app vdom pass.
-- **Dispose order is contractual**: children first, then own cleanups
-  (§5.1).
+TUI render-context specifics:
+
 - **Dynamic `hiccup/*width*`**: bound around bodies for truncation at the
   real width; a resize forces one re-derive of affected idle bodies, then
-  they re-cache. `hiccup/*comp*` is the running ComponentFn itself.
-  **Height is not a dynamic**: only width participates in body
-  memoization, so a component whose layout depends on the terminal height
-  (a windowed list) tracks `kmet.tui.core/tui-terminal-size-ref` instead —
-  the render loop publishes the live size before its reaction flush, so a
-  body that derefs the ref re-lays out in the same frame as a resize.
-  A panel just re-budgets its rows (`kmet.ui.tui.tree-selector`); a
-  standalone frame that must repaint cleanly rather than diff watches the
-  ref and forces a render (`kmet.ui.tui.plugins`).
+  they re-cache. `hiccup/*comp*` is the running ComponentFn itself. **Height
+  is not a dynamic**: only width participates in body memoization, so a
+  component whose layout depends on the terminal height (a windowed list)
+  tracks `kmet.tui.core/tui-terminal-size-ref` instead — the render loop
+  publishes the live size before its reaction flush, so a body that derefs
+  the ref re-lays out in the same frame as a resize. A panel just re-budgets
+  its rows (`kmet.ui.tui.tree-selector`); a standalone frame that must
+  repaint cleanly rather than diff watches the ref and forces a render
+  (`kmet.ui.tui.plugins`).
 - **Error contract**: a throwing component fn crashes the render loop
   (Throwable → kmet-render-crash.log → tui-stop) — loud beats silently wrong.
   An input-read throw never writes to stderr (it would corrupt the live
   frame): class, message and stack go to kmet-input-error.log, and five
   consecutive read failures stop the TUI instead of spinning behind a frozen
   frame.
-
-**The three forms** (Reagent's taxonomy):
-
-| Reagent | here |
-|---|---|
-| Form-1: pure fn returning a tree | `(defn status-area [props] …tree)` — reaction-backed automatically |
-| Form-2: local state | `with-let` bindings (§5.2) |
-| Form-3: class components | `defcomponent` records (§3.2, §8) |
-| — | raw records spliced into trees — the fourth form, for live instances owned elsewhere (reified IComponents splice too, §2.1 children rules) |
-
-Bodies collecting **no tracked dependency** (only untracked reads or static
-trees) re-run on every pass — batched semantics, uncached, never stale.
-Mixed bodies must read reactive inputs through component-body derefs,
-`tracked-deref`, computes or cursors (the coverage contract, §3.1).
-Their =-equal output is not re-diffed either: the wrapper keeps the tree
-the body last returned and an equal re-derivation takes the
-unchanged-subtree skip (§2.3) — the body runs, the diff doesn't.
-
-**Choosing the form** — the uncached (bare `@`/untracked) form is the safe
-default for cheap, hot bodies: it re-reads per pass, so it cannot cache
-stale output. Adopt `tracked-deref` when a body is expensive enough to
-deserve narrow memoization (a selector mapping rows into elements, a
-panel re-deriving chrome): the reaction caches the tree on `:idle` and
-re-derives on dep change.
-
-It is safe under asynchronous multi-swap state (a `future`/timer clearing
-one key then setting another). A run records each dep with the value it
-read and, right after registering that dep's watch, compares the two: a
-write landing inside the run — the read→subscribe window that would
-otherwise be swallowed, since add-watch never replays — marks the run
-dirty and `run-sync!`'s convergence loop re-runs it against fresh state.
-So a body can no longer cache a tree stale relative to a dep that was
-written mid-run (`test-dep-written-mid-run-still-invalidates`; the old
-"reads between two swaps" caveat no longer applies).
-
-**Granularity guidance** — don't build one giant screen component reading
-all app state: any change then re-runs the entire body, tracked reads of
-large collections pay a structural equality walk per change, and mapping a
-big message list into elements inside one body resurrects a full-tree
-rebuild at frame rate. Many small components reacting narrowly win; see §4
-for where state lives.
-
-Footguns (all documented in §5.2): keep fn bodies pure per pass, create
-subscriptions once, hoist inline callbacks to named fns or stable values —
-a props map rebuilt each frame containing fresh fn literals defeats
-prop-equality memoization.
+- **Mixed/narrow bodies**: use component-body derefs, `tracked-deref`,
+  computes or cursors for reactive reads (§3.1); equal output skips the diff
+  (§2.3). See §4 for where state lives.
 
 ### 2.6 Mounting — hiccup/root
 
-Trees enter the TUI through one constructor:
+Engine mounting and owned compiled-tree rules live in the hikap package
+README. TUI entry point:
 
 ```clojure
 (hiccup/root dock-component)     ; bare fn: shorthand for [fn {}]
@@ -577,30 +405,24 @@ Trees enter the TUI through one constructor:
 Returns an IComponent: first render compiles/reconciles the tree, later
 renders re-reconcile like any ComponentFn. Mount it anywhere a record is
 accepted today (`tui-add-child`, `container-add-child`, `tui-show-overlay`,
-stack entry maps) and call `dispose` when it leaves (overlay close,
-shutdown). Ownership follows the container it was handed to; nothing else
-retains it.
+stack entry maps) and call `dispose` when it leaves; ownership follows the
+container it was handed to; nothing else retains it.
 
 ### 2.7 Headless rendering — trees are data, tests stay plain
 
-Compilation is pure, so components are unit-testable without a terminal:
+`hiccup/render-lines` compiles TREE in the TUI backend and returns the exact
+lines the frame loop would draw; no tty, no sleeps:
 
 ```clojure
 (hiccup/render-lines [:box {:padding-x 0} [:text "hi"]] 40)
-;; => ["hi"] — the exact lines the frame loop would draw
+;; => ["hi"]
 ```
 
 Assert on returned lines directly, or call twice across a state change and
-diff — identical lines prove keyed reuse and cache hits held. No tty, no
-sleeps: fast-path `bb test` material, never `^:slow`.
-
-Trees compiled OUTSIDE a mount (`hiccup/compile-tree` for widgets, dialogs,
-any hold-then-render lifetime) are owned by their holder: dispose them with
-`hiccup/dispose-tree!` on replacement/close — with-let cleanups and
-reactions unwind through it. Pure-string leaves may be abandoned safely;
-reactive subtrees may not.
-
----
+diff. Trees compiled once for a hold-then-render lifetime
+(`hiccup/compile-tree`) are owned by their holder: dispose them with
+`hiccup/dispose-tree!` on replacement/close. Pure-string leaves may be
+abandoned safely; reactive subtrees may not.
 
 ### 2.8 Borders — glyph sets as data
 
@@ -666,55 +488,18 @@ Rules:
 
 ### 2.9 Aliases — named tag-level components
 
-A hiccup element whose head is a **qualified keyword** resolves through
-the process-global registry in `kmet.hikap.alias`:
+Alias syntax, `register!`/`unregister!`, call-time resolution,
+attrs/children delivery, keyed reuse and `defalias` are documented in the
+hikap package README (`kmet.hikap.alias`). TUI notes:
 
-```clojure
-(defalias chip                       ; registers :my.ns/chip; defs chip = the keyword
-  "A one-line status chip."
-  [{:keys [label]} _children]
-  [:text {:padding-x 0 :padding-y 0} label])
-
-[:container {} [chip {:label "ready"}]]         ; the var evaluates to the keyword
-[:container {} [:my.ns/chip {:label "ready"}]]  ; same tree, literal keyword
-```
-
-- The alias fn is `(fn [attrs children] tree)`: `attrs` is the element's
-  props map without `:key`/`:ref`; `children` is a flat vector of the raw
-  child nodes, `[]` when the element has none. Returning a seq splices the
-  roots (§2.5 — a vector would count as one element).
-- `register!` / `unregister!` are the programmatic surface. Registration is
-  last-wins; the deregister fn `register!` returns removes the alias only
-  while it still maps to the fn that registered it. Resolution happens at
-  **call time** (only the keyword is captured), so a mounted alias can
-  never pin the old fn — but a re-registration takes effect on the
-  component's next body run, not at that instant: an uncached body
-  re-derives every pass (§2.5), a body with tracked deps waits for its
-  next dep change. A body run with the alias unregistered throws loudly.
-  `registered` is the registry snapshot for tests and tooling;
-  `reset-registry!` is test isolation only.
-- A backend's declared tags are host tags — the tag table stays closed. It
-  may name them unqualified (`kmet.tui.hikap` does) or qualified
-  (`kmet.tk`'s `:tk/…`/`:ttk/…`), and a declared tag wins over the
-  registry. Any other qualified keyword never falls back to a host tag: an
-  unregistered alias throws, naming the registered aliases and suggesting
-  the nearest one.
-- Underneath, an alias element is an ordinary fn component (ComponentFn):
-  reactions, `with-let` state, refs on children, keyed reuse and the
-  unchanged-tree skip all apply. Its match kind is the alias keyword (the
-  `:key` prop when keyed), so a keyed alias survives a reorder like a host
-  tag.
-- `defalias` defs the var to the **keyword**, not the fn — the var is not
-  callable; use `register!` for a programmatic hook.
-- The registry is global and mutable. Extension aliases must be registered
-  through the extension api (`kmet.extension/register-alias!`) so unload
-  removes them — a `defalias` in an extension registers directly and would
-  survive unload. Register top-level fns, never closures over extension
-  state (the registration keeps the closure, and what it closes over,
-  reachable for as long as it lives).
-- Deliberately not in v1: Replicant's `.class`/`#id` tag suffixes, attr
-  merging with the alias's root element, and per-render alias scopes
-  (the registry is one global map).
+- TUI host tags are unqualified and win over aliases; `kmet.tk` declares
+  qualified `:tk/…`/`:ttk/…` host tags. Any other qualified keyword is an
+  alias.
+- Extension aliases must be registered through
+  `kmet.extension/register-alias!` so unload removes them (a `defalias` in an
+  extension would survive unload). Register top-level fns, never closures
+  over extension state.
+- TUI extension docs (`kmet.extension.md` §Aliases) cover the examples.
 
 ## 3. Reactivity
 
@@ -793,51 +578,20 @@ correct under the batched fallback (§2.5), just not narrow.
 
 ### 3.2 `track!` — the reactive render cache
 
-Record components wrap their render body:
+The `track!`/`track-deps` contract, watch-at-read invalidation, cache-trust
+rules and failure behaviour are documented in the hikap package README
+(`kmet.hikap.component`). TUI-specific usage:
 
-```clojure
-(defcomponent Text [text-atom padding-x padding-y bg-fn cache]
-  (render [this width]
-    (track! this width ...)))
-```
-
-Every `@atom` read in the body is recorded; when any changes, the cache
-invalidates automatically — setters become plain `reset!`/`swap!`, no manual
-`(protocols/invalidate c)` calls. Each read's watch is installed **at the
-read**, so a write that lands while the body runs invalidates the pass
-instead of being stored as a value the atom no longer holds. While all
-tracked values are unchanged the cached result returns untouched.
 `defcomponent` generates the cache-clearing `invalidate` method when the
 render uses `track!`; write an `invalidate` method only for extra side
-effects (delegating to children, requesting renders).
+effects (delegating to children, requesting a frame). Components using
+`track!` must declare a `:cache-atom` field.
 
-- **`track-deps`** declares dependencies inside a track! body whose *values*
-  don't appear there but must still invalidate: `(track-deps @a @b)`. It is
-  a macro, so it also works in a helper fn called by the body; calling it
-  outside a tracking scope throws loudly.
-- Atoms the render body itself mutates must be read through non-tracking
-  helpers so they don't self-invalidate. Every tracked read installs its watch
-  at the read, so a write later in the same body fires its own invalidation:
-  that pass is not cached and a frame is requested. Guarded writes that
-  converge (write once, then read the result) cost one extra pass; a body
-  that writes a new value on every pass spins the frame loop.
-- **The cache trusts its invalidation edges; a hit re-verifies nothing.**
-  Every tracked read installed its watch at the read, so a stored cache
-  describes the values it recorded — there is no value re-check on a hit, and
-  a watch removed behind `track!`'s back is *not* compensated (the component
-  serves its cached lines until something else invalidates it; an explicit
-  `invalidate` is the way back). A hit also requires that the component still
-  owns its registry entry: an entry dropped by a stray teardown costs one
-  re-render and re-registers, never a frozen subtree. Reactions are the one
-  thing still verified on a hit — an input write marks a reaction `:dirty`
-  without notifying its subscribers — and a cache that read one keeps that
-  check. Measurements and the decisions behind this contract: `perf.md` §23.
-- **Do NOT use track!** for: transparent parents (Container, Box, VStack,
+- **Do NOT use track!** for transparent parents (Container, Box, VStack,
   HStack, ScrollView, ChatHistory — children change independently and the
   parent can't track that), time-animated output (spinners, status flashes —
-  must render fresh every pass), and focused input widgets (editor/input).
-  A child's internal state affecting output means the parent must deref it
-  too.
+  must render fresh every pass), or focused input widgets (editor/input). A
+  child's internal state affecting output means the parent must deref it too.
 - **Transparent parents whose render is just a concatenation flatten with
   `protocols/cached-lines`** (the atom-backed form of the pure
   `concat-cached`), not `render-all` — `Container`, `Box` (its
@@ -846,62 +600,23 @@ effects (delegating to children, requesting renders).
   assembly is layout, not a join, so there is no key worth caching. The
   children still render once per pass, but while each returns the object it
   returned last pass the parent hands back its previous line vector
-  (identity, so the parent's parent hits too). Its key
-  carries every assembly input besides the children (width, padding, a
-  background sample) and a hit also needs part identity, so a child that
-  re-derives is a miss — there is no invalidation protocol to get wrong. A
-  parent that inserts separator lines lists them as parts (one shared
-  vector) so an order change is a changed parts sequence. The memo is held
-  on the instance (`:lines-cache` / `:cache-atom` atom) and dropped by the
-  destructive paths (`container-clear`/`replace-children!`,
-  `chat-history-clear!`, an emptied Box) so a dropped child's line vectors
-  are not retained. `Box`'s join is the padding/background pass, passed as
-  the join fn; `Container`, `ChatHistory` and the frame's document compose
-  are plain joins.
+  (identity, so the parent's parent hits too). Its key carries every
+  assembly input besides the children (width, padding, background sample)
+  and a hit also needs part identity, so a child that re-derives is a miss.
+  A parent that inserts separator lines lists them as parts (one shared
+  vector) so an order change is a changed parts sequence. The memo lives on
+  the instance (`:lines-cache` on Box/Container, `:cache-atom` for track!)
+  and is dropped by destructive paths (`container-clear`/`replace-children!`,
+  `chat-history-clear!`, an emptied Box). `Box`'s join is the
+  padding/background pass; the others are plain joins.
 
 ### 3.3 Derived state — `kmet.hikap.core/compute`
 
-Derived refs over the atoms the app already owns — sugar over a reaction
-whose body reads each listed dep tracked and applies F to their current
-values:
-
-```clojure
-(defn compute
-  "Re-derives when any dep changes by =, applying F to the deps' current
-   values; equal results notify nobody." [deps f] ...)
-```
-
-Anything F reads through tracked channels joins the discovered set
-automatically. Equal-value recomputation notifies nobody → fine-grained
-invalidation for free, and invalidation schedules the next frame (§6) —
-subscribing is enough to stay live, no manual request-render.
-
-Two usage patterns over the one primitive:
-
-```clojure
-;; Per-instance — compute under with-let: created once, disposed with
-;; the instance (automatic when created during a render pass):
-(defn message [props]
-  (with-let [content (kmet.hikap.core/compute [(:messages-atom props)]
-                          #(get-in % [(:idx props) :content]))]
-    [:text {:text @content}]))
-
-;; Shared — def'd top-level computes; (def ...) IS the registry:
-(def agent-status-sub (kmet.hikap.core/compute [agent-state] :status))
-(defn status-line [_props] [:text {:text (str @agent-status-sub)}])
-```
-
-A shared sub whose body would be a pure alias of one atom —
-`(kmet.hikap.core/compute [a] identity)` — should be the atom itself: a reaction
-buys nothing there (no derivation), and its cache-hit verification costs
-roughly twice a plain atom deref, paid by every subscriber every frame.
-`kmet.ui.tui.subs/theme-sub` and `image-settings-sub` are such atoms.
-
-There is deliberately no `reg-sub`/`subscribe`. Create computes ONCE per
-instance — one built bare inside a render body leaks a reaction per pass
-(visible as `:computes` climbing in hiccup's `--debug` counters).
-
----
+`compute` semantics (tracked deps, equal-result silence, per-instance vs
+shared rules) are documented in the hikap package README. App/TUI guidance:
+shared pure aliases such as `kmet.ui.tui.subs/theme-sub` and
+`image-settings-sub` are plain atoms rather than compute reactions; create
+per-instance computes under `with-let` and shared ones at top level.
 
 ## 4. State handling — global / local / props
 
@@ -951,87 +666,57 @@ record) — but not a required migration.
 
 ### 5.1 dispose
 
-`IComponent` has a `dispose` method (default no-op, synthesized by
-`defcomponent`). Callers invoke it unconditionally when a component leaves —
-overlay close, reconcile removal, shutdown; implementations must be
-**idempotent**.
+Engine disposal contract (deterministic `dispose`, weak backstop,
+children-first order, ownership, compiled-tree disposal) is in the hikap
+package README. TUI lifecycle specifics:
 
-- **Two layers: deterministic `dispose` plus a weak backstop.** `dispose`
-  is the contract for everything GC cannot release (timers, subprocesses,
-  ad-hoc `add-watch` subscriptions, `with-let` finalizers, foreign records).
-  On top, the `track!`
-  registry and reaction dep subscriptions are weak (`kmet.reakt.weak`): a
-  component or reaction that becomes unreachable without dispose is
-  reclaimed by the sweep, which unwatches its refs. The backstop runs no
-  user cleanups and never fires while an owner still holds the record — an
-  atom, a dock entry or a test holding a dead record keeps its tree, caches
-  and timers alive.
-- **Mode exit is the deterministic cleanup of last resort.** Both mode
-  owners (`kmet.ui.tui.interactive/run`, `kmet.ui.tui.plugins-command/run-plugins!`)
-  release the layout in a `finally`; `teardown-mode!` runs abort signals →
-  extension surfaces (`ui-reset!`) → the mode tree (pending bash,
-  overlays, dock, TUI children) → global runtime sinks → the theme watcher
-  → the reaction queue, each step exception-isolated and idempotent. Root
-  clearing is required because disposal alone cannot release process-global
-  slots, and tree disposal runs `with-let` cleanups — ordinary app cleanups
-  happen here; the weak backstop is not the mode-exit answer. Teardown
-  aborts best-effort: it does not quiesce an agent turn already in flight —
-  a late append lands in the disposed chat history, and only the weak layer
-  backstops what the abandoned work still reaches.
-- **Order is contractual**: containers dispose children first, then run
-  their own cleanups — a child cleanup may still read intact parent state.
-- Child lists are replaced through `container-replace-children!` when the
-  old children are discarded for good — it disposes the ones it drops, so
-  a rebuild cannot leak their track! watches. `container-set-children!`
-  moves children without disposing: use it when the previous children are
-  reused elsewhere (the imperative equivalent of the reconciler's dispose
-  branch). Rebuilding by hand (`container-clear` + re-add) is the leak the
-  helper exists to prevent.
+- **Mode exit is the deterministic cleanup of last resort.** Both mode owners
+  (`kmet.ui.tui.interactive/run`,
+  `kmet.ui.tui.plugins-command/run-plugins!`) release the layout in a
+  `finally`; `teardown-mode!` runs abort signals → extension surfaces
+  (`ui-reset!`) → the mode tree (pending bash, overlays, dock, TUI children)
+  → global runtime sinks → the theme watcher → the reaction queue, each step
+  exception-isolated and idempotent. Root clearing is required because
+  disposal alone cannot release process-global slots, and tree disposal runs
+  `with-let` cleanups — ordinary app cleanups happen here; the weak backstop
+  is not the mode-exit answer. Teardown aborts best-effort: it does not
+  quiesce an agent turn already in flight — a late append lands in the
+  disposed chat history, and only the weak layer backstops what the abandoned
+  work still reaches.
+- Child lists: use `container-replace-children!` when old children are
+  discarded for good (disposes dropped ones, preventing leaked track!
+  watches); `container-set-children!` moves children without disposing when
+  they are reused elsewhere (the imperative equivalent of the reconciler's
+  dispose branch). Rebuilding by hand (`container-clear` + re-add) leaks
+  watches.
 - Hand-rolled implementors (reify/defrecord outside `defcomponent`) MUST
   include `dispose` — there is no universal default under SCI.
-- `defcomponent` prepends track-watch teardown to every dispose: watches
-  must never outlive the component ("zombie watchers").
+- `defcomponent` prepends track-watch teardown to every dispose: watches must
+  never outlive the component ("zombie watchers").
 - Temporary components rendered only to obtain lines must also be disposed,
-  via `kmet.tui.core/render-and-dispose` (`try`/`finally` around the render
-  is the manual form). The `track!` registry is weak, so an abandoned
-  GC-reachable record no longer anchors its watchers — the next sweep
-  unwatches it — but reclamation by backstop is not deterministic, and a
-  record the owner still references is never reclaimed. Inline image
-  rendering follows this rule: a streaming reflow that keeps only the
-  returned lines leaves every prefix to the backstop (bounded by GC + sweep)
-  instead of releasing the temporary Image now; replay, resize and
-  visibility changes behave the same. Assistant text/thinking reflow does
-  not construct a component at all — `kmet.tui.components.markdown/render-lines`
-  returns the lines directly and keeps its streaming cache in the message
-  component (see the `markdown` entry in §10).
-- Timers/intervals belong in `dispose` — a dropped component must not keep
-  a ticker invalidating forever.
+  via `kmet.tui.core/render-and-dispose` (`try`/`finally` around the render is
+  the manual form). The `track!` registry is weak, so an abandoned
+  GC-reachable record no longer anchors its watchers, but reclamation by
+  backstop is not deterministic and an owner-held record is never reclaimed.
+  Inline image rendering follows this rule; assistant text/thinking reflow
+  uses `kmet.tui.components.markdown/render-lines` directly and keeps its
+  streaming cache in the message component (see §10).
+- Timers/intervals belong in `dispose` — a dropped component must not keep a
+  ticker invalidating forever.
 - Trees compiled outside a mount are disposed by their holder via
-  `hiccup/dispose-tree!` (widget replacement, dialog close) — see §2.7.
+  `hiccup/dispose-tree!` — see §2.7.
 - Do NOT branch on `(satisfies? SomeProto reify)` under Babashka/SCI —
-  satisfies? can return false for sci reify instances. Dispatch through
-  the protocol's multimethod instead (methods register reliably); this is
-  how extension dialog/widget disposal routes.
+  satisfies? can return false for sci reify instances. Dispatch through the
+  protocol's multimethod instead; this is how extension dialog/widget
+  disposal routes.
 
 ### 5.2 Local state — with-let
 
-Transient state for fn components (Reagent Form-2's good half):
+`with-let` semantics and cleanup rules (once-per-instance bindings, stolen
+top-level `finally`, partial-init cleanup) are documented in the hikap
+package README (`kmet.hikap.component`).
 
-```clojure
-(defn timer [props]
-  (with-let [start (system-time)]          ;; init: once per instance
-    (str "elapsed: " (- (system-time) start) "s")
-    (finally (stop-timer!))))              ;; cleanup: once at dispose
-```
-
-Bindings initialize exactly once per instance; the body re-runs every pass
-with the same values. A top-level `(finally …)` is stolen as cleanup (runs
-LIFO across nested with-lets). Cleanup is registered before bindings run and
-reads stored values at dispose: if a later init throws, cleanup still runs
-for initialized bindings (uninitialized ones are nil); nothing initialized
-means no cleanup.
-
-Footguns:
+TUI footguns:
 
 - Fn bodies must be **pure per pass** — creation-time side effects go in
   `with-let` init, cleanup in `finally`.
@@ -1040,12 +725,9 @@ Footguns:
 - `with-let` works only inside a component body (the wrapper binds the
   store); calling it from an async callback throws loudly.
 - A TOP-LEVEL `(try … (finally …))` in the body is captured by the cleanup
-  extractor (same footgun as Reagent's) — nest the try inside a let when
-  you need both.
+  extractor (same footgun as Reagent's) — nest the try inside a let.
 - Using one expansion site twice in one render pass throws — each instance
   needs its own element.
-
----
 
 ### 5.3 Floating overlays — `tui-show-overlay`
 
