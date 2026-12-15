@@ -383,11 +383,11 @@
                        {:patch [[:padding-x #(or % 1) box/box-set-padding-x!]
                                 [:padding-y #(or % 1) box/box-set-padding-y!]
                                 [:bg-fn identity box/box-set-bg-fn]]})
-               :lens {:get (fn [c] (vec @(:children c)))
-                      :put (fn [c items] (reset! (:children c) (mapv :c items)))}}
+               :lens {:get box/box-children
+                      :put (fn [c items] (box/box-set-children! c (mapv :c items)))}}
    :container {:ctor (fn [_props] (container/make-container []))
-               :lens {:get (fn [c] (vec @(:children c)))
-                      :put (fn [c items] (reset! (:children c) (mapv :c items)))}}
+               :lens {:get container/container-children
+                      :put (fn [c items] (container/container-set-children! c (mapv :c items)))}}
    :v-stack   {:ctor (fn [{:keys [gap]}]
                        (v-stack/make-v-stack [] :gap (or gap 0)))
                ;; :entries? — children of this tag may be stack entry maps
@@ -395,10 +395,9 @@
                ;; total, like :box — v-stack-set-gap! normalizes as the ctor does
                :apply (prop-updater
                        {:patch [[:gap #(or % 0) v-stack/v-stack-set-gap!]]})
-               :lens {:get (fn [c] (vec @(:entries-atom c)))
+               :lens {:get stack/stack-children
                       :put (fn [c items]
-                             (reset! (:entries-atom c)
-                                     (mapv #(or (:item %) (:c %)) items)))}}
+                             (stack/stack-set-children! c (mapv #(or (:item %) (:c %)) items)))}}
    :h-stack   {:ctor (fn [{:keys [gap align]}]
                        (h-stack/make-h-stack []
                                              :gap (or gap 0)
@@ -408,10 +407,9 @@
                :apply (prop-updater
                        {:patch [[:gap #(or % 0) h-stack/h-stack-set-gap!]
                                 [:align #(or % :stretch) h-stack/h-stack-set-align!]]})
-               :lens {:get (fn [c] (vec @(:entries-atom c)))
+               :lens {:get stack/stack-children
                       :put (fn [c items]
-                             (reset! (:entries-atom c)
-                                     (mapv #(or (:item %) (:c %)) items)))}}
+                             (stack/stack-set-children! c (mapv #(or (:item %) (:c %)) items)))}}
    ;; Single-child container — the lens keeps exactly one child; more than
    ;; one throws loudly (a scroll view over several roots is a bug, not a
    ;; layout).
@@ -443,14 +441,10 @@
                             scroll-view/scroll-view-set-scrollbar-style!]
                            [:scrollbar-hide-delay-ms identity
                             scroll-view/scroll-view-set-scrollbar-hide-delay-ms!]]})
-                 :lens {:get (fn [c] (if-let [ch @(:child-atom c)] [ch] []))
+                 :lens {:get scroll-view/scroll-view-children
                         :put (fn [c items]
-                               (when (> (count items) 1)
-                                 (throw (ex-info
-                                         ":scroll-view takes exactly one child"
-                                         {:count (count items)})))
-                               (reset! (:child-atom c)
-                                       (when (seq items) (:c (first items)))))}}})
+                               (scroll-view/scroll-view-set-children!
+                                c (mapv :c items)))}}})
 
 ;; ═══════════════════════════════════════════════════════════════════════════
 ;; The backend map

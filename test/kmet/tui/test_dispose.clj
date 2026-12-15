@@ -112,7 +112,7 @@
 (t/deftest track-watches-are-removed-on-dispose
   (let [c (text/make-text "hello" 0 0)
         ta (:text-atom c)
-        cache (:cache c)]
+        cache (:cache-atom c)]
     (protocols/render c 20)
     (protocols/render c 20)
     (t/is (some? @cache) "render populated the reactive cache")

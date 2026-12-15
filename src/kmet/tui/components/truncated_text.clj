@@ -10,7 +10,7 @@
             [kmet.hikap.component :refer [track!]]
             [kmet.tui.macros :refer [defcomponent]]))
 
-(defcomponent TruncatedText [text-atom padding-x-atom padding-y-atom cache]
+(defcomponent TruncatedText [text-atom padding-x-atom padding-y-atom cache-atom]
   (render [this width]
     (track! this width
       (let [text @text-atom
@@ -42,7 +42,7 @@
   (map->TruncatedText {:text-atom (atom text)
                        :padding-x-atom (atom padding-x)
                        :padding-y-atom (atom padding-y)
-                       :cache (atom nil)}))
+                       :cache-atom (atom nil)}))
 
 (defn truncated-text-set-text! [tt text]
   (reset! (:text-atom tt) text))

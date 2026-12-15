@@ -1,6 +1,6 @@
 (ns kmet.tui.components.test-caching-conventions
   "Convention test: every component with a render method must either use
-   track! with a :cache-atom (or legacy :cache) field, or be on the
+   track! with a :cache-atom field, or be on the
    documented uncached allowlist.
 
    Rationale: an uncached component whose output changes while sitting above
@@ -140,12 +140,11 @@
               (is (= "component" kind)
                   (str name " (in " f ") must be a defcomponent — extra "
                        "protocols go in extend-type forms after the call"))
-              (let [has-cache-field? (boolean (re-find #"cache-atom|\bcache\b" fields))
+              (let [has-cache-field? (boolean (re-find #"cache-atom" fields))
                     allowlisted? (contains? uncached-allowlist name)]
                 (is (or (and uses-track? has-cache-field?)
                         allowlisted?)
-                    (str name " (in " f ") must use track! with a :cache-atom/"
-                         "legacy :cache field or be on the uncached allowlist "
+                    (str name " (in " f ") must use track! with a :cache-atom field or be on the uncached allowlist "
                          "(see test-caching-conventions docstring)"))))))))
     (let [checked-names (set @checked)]
       ;; Every allowlisted component must actually exist — catches allowlist

@@ -29,11 +29,11 @@
 
 ;; ─── Box record ─────────────────────────────────────────────────────────────
 
-(defcomponent Box [children padding-x-atom padding-y-atom bg-fn cache]
+(defcomponent Box [children padding-x-atom padding-y-atom bg-fn lines-cache]
   (render [_this width]
     (let [children @children]
       (if (empty? children)
-        (do (reset! cache nil) [])
+        (do (reset! lines-cache nil) [])
         (let [padding-x @padding-x-atom
               padding-y @padding-y-atom
               content-width (max 1 (- width (* 2 padding-x)))
@@ -43,12 +43,12 @@
           ;; children's content width is derived from it) and the background
           ;; sample the lines are run through
           (protocols/cached-lines
-           cache
+           lines-cache
            [width padding-x padding-y (when bg (bg "test"))]
            (mapv (fn [c] (protocols/render c content-width)) children)
            (fn [parts] (box-lines parts left-pad bg padding-y width)))))))
   (invalidate [this]
-    (reset! (:cache this) nil)
+    (reset! (:lines-cache this) nil)
     (doseq [c @children] (protocols/invalidate c)))
   (dispose [_this]
     (doseq [c @children] (protocols/dispose c))))
@@ -62,23 +62,35 @@
    (map->Box {:children (atom [])
               :padding-x-atom (atom padding-x)
               :padding-y-atom (atom padding-y)
-              :bg-fn (atom bg-fn) :cache (atom nil)})))
+              :bg-fn (atom bg-fn) :lines-cache (atom nil)})))
 
 (defn box-add-child [box child]
   (swap! (:children box) conj child)
-  (reset! (:cache box) nil))
+  (reset! (:lines-cache box) nil))
 
 (defn box-remove-child [box child]
   (swap! (:children box) (fn [v] (vec (remove #(identical? % child) v))))
-  (reset! (:cache box) nil))
+  (reset! (:lines-cache box) nil))
 
 (defn box-clear [box]
   (reset! (:children box) [])
-  (reset! (:cache box) nil))
+  (reset! (:lines-cache box) nil))
+
+(defn box-children
+  "Raw child components of BOX."
+  [box]
+  (vec @(:children box)))
+
+(defn box-set-children!
+  "Replace BOX's raw children and drop its composition memo."
+  [box children]
+  (reset! (:children box) (vec children))
+  (reset! (:lines-cache box) nil)
+  nil)
 
 (defn box-set-bg-fn [box bg-fn]
   (reset! (:bg-fn box) bg-fn)
-  (reset! (:cache box) nil))
+  (reset! (:lines-cache box) nil))
 
 ;; Padding and background are render inputs and live, so the hiccup :box tag
 ;; can patch a changed :padding-x/:padding-y prop in place (§2.3). Both are
@@ -91,11 +103,11 @@
   [box n]
   (when (not= n @(:padding-x-atom box))
     (reset! (:padding-x-atom box) n)
-    (reset! (:cache box) nil)))
+    (reset! (:lines-cache box) nil)))
 
 (defn box-set-padding-y!
   "No-op when unchanged — see box-set-padding-x!."
   [box n]
   (when (not= n @(:padding-y-atom box))
     (reset! (:padding-y-atom box) n)
-    (reset! (:cache box) nil)))
+    (reset! (:lines-cache box) nil)))

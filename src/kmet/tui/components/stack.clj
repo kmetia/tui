@@ -164,6 +164,17 @@
   [stack]
   (reset! (:entries-atom stack) []))
 
+(defn stack-children
+  "Raw children/entry maps stored on STACK."
+  [stack]
+  (vec @(:entries-atom stack)))
+
+(defn stack-set-children!
+  "Replace STACK's raw children/entry maps."
+  [stack entries]
+  (reset! (:entries-atom stack) (vec entries))
+  nil)
+
 (defn set-gap!
   "Set STACK's gap, normalized like its constructor."
   [stack gap]

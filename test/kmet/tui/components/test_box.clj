@@ -53,13 +53,13 @@
         b (box/make-box 1 1 nil)]
     (box/box-add-child b t1)
     (core/render b 8)
-    (let [cached @(:cache b)]
+    (let [cached @(:lines-cache b)]
       (t/is (some? cached) "a render memoizes the composition")
       (box/box-set-padding-x! b 1)
       (box/box-set-padding-y! b 1)
-      (t/is (identical? cached @(:cache b)) "same value keeps the memo")
+      (t/is (identical? cached @(:lines-cache b)) "same value keeps the memo")
       (box/box-set-padding-x! b 2)
-      (t/is (nil? @(:cache b)) "a changed value drops it"))))
+      (t/is (nil? @(:lines-cache b)) "a changed value drops it"))))
 
 (t/deftest test-box-multiple-children
   (let [t1 (text/make-text "a" 0 0)
@@ -105,12 +105,23 @@
             (t/is (.contains (first f4) "[")))
           (box/box-set-bg-fn b nil))))))
 
+(t/deftest test-box-set-children-drops-the-memo
+  (let [t1 (text/make-text "a" 0 0)
+        t2 (text/make-text "b" 0 0)
+        b (box/make-box 0 0 nil)]
+    (box/box-add-child b t1)
+    (core/render b 4)
+    (t/is (some? @(:lines-cache b)))
+    (box/box-set-children! b [t2])
+    (t/is (nil? @(:lines-cache b)))
+    (t/is (.contains (first (core/render b 4)) "b"))))
+
 (t/deftest test-box-empty-drops-the-memo
   (let [t1 (text/make-text "hi" 0 0)
         b (box/make-box 1 1 nil)]
     (box/box-add-child b t1)
     (core/render b 8)
-    (t/is (some? @(:cache b)))
+    (t/is (some? @(:lines-cache b)))
     (box/box-clear b)
-    (t/is (nil? @(:cache b)) "an emptied box retains no composition")
+    (t/is (nil? @(:lines-cache b)) "an emptied box retains no composition")
     (t/is (= [] (core/render b 8)))))

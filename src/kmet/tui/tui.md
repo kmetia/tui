@@ -852,7 +852,7 @@ effects (delegating to children, requesting renders).
   re-derives is a miss — there is no invalidation protocol to get wrong. A
   parent that inserts separator lines lists them as parts (one shared
   vector) so an order change is a changed parts sequence. The memo is held
-  on the instance (`:lines-cache` / `:cache` atom) and dropped by the
+  on the instance (`:lines-cache` / `:cache-atom` atom) and dropped by the
   destructive paths (`container-clear`/`replace-children!`,
   `chat-history-clear!`, an emptied Box) so a dropped child's line vectors
   are not retained. `Box`'s join is the padding/background pass, passed as

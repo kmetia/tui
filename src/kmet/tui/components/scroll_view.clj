@@ -291,6 +291,21 @@
 ;; Structural props are atoms, so a changed prop patches the live view
 ;; instead of being ignored. Each setter coerces like construction.
 
+(defn scroll-view-children
+  "The ScrollView's child as a 0/1 vector (its lens contract)."
+  [sv]
+  (if-let [ch @(:child-atom sv)] [ch] []))
+
+(defn scroll-view-set-children!
+  "Replace the single child; more than one throws loudly."
+  [sv children]
+  (let [children (vec children)]
+    (when (> (count children) 1)
+      (throw (ex-info ":scroll-view takes exactly one child"
+                      {:count (count children)})))
+    (reset! (:child-atom sv) (first children))
+    nil))
+
 (defn scroll-view-set-follow-end!
   "Set the end-following behavior, keeping the invariant following-end ⇒
    follow-end (pi: followEnd is immutable there; a declarative patch can

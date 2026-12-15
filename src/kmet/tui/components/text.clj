@@ -5,7 +5,7 @@
             [kmet.hikap.component :refer [track!]]
             [kmet.tui.macros :refer [defcomponent]]))
 
-(defcomponent Text [text-atom padding-x padding-y bg-fn cache]
+(defcomponent Text [text-atom padding-x padding-y bg-fn cache-atom]
   (render [this width]
     (track! this width
       (let [text (or @text-atom "")
@@ -38,7 +38,7 @@
                :padding-x padding-x
                :padding-y padding-y
                :bg-fn bg-fn
-               :cache (atom nil)})))
+               :cache-atom (atom nil)})))
 
 (defn text-set! [text new-text]
   (reset! (:text-atom text) new-text))

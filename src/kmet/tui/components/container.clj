@@ -30,6 +30,11 @@
   (when-let [cache (:lines-cache c)]
     (reset! cache nil)))
 
+(defn container-children
+  "Raw child components of CONTAINER."
+  [c]
+  (vec @(:children c)))
+
 (defn container-add-child [c child] (swap! (:children c) conj child))
 (defn container-remove-child [c child]
   (swap! (:children c) (fn [v] (vec (remove #(identical? % child) v)))))
