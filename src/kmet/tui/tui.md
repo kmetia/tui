@@ -44,7 +44,7 @@ components sit above them**, exactly like React components above `[:div]`.
   compiles trees to records and diffs them by key. The engine is
   toolkit-agnostic; the TUI supplies the tag table, the `*width*` render
   context and the IComponent wiring (see §13).
-- **Root** (`hiccup/root`): the one constructor from a tree to a mounted,
+- **Root** (`hikap/root`): the one constructor from a tree to a mounted,
   disposable record.
 - **Reactivity** (`kmet.reakt.core` + `track!`): dependency-discovering
   reactions over plain atoms; invalidation schedules the next frame.
@@ -163,7 +163,7 @@ atom change → reaction dirty → queued → frame flush runs it →
 | `kmet.hikap.component` | host-agnostic `track!` render cache, `with-let` stores, track-watch registry, frame-scheduler hook |
 | `kmet.hikap.core` | toolkit-agnostic hiccup engine: parse, keyed reconcile, ComponentFn, refs, compute — parameterized by a backend map (tag table, string leaf, render/dispose hooks) |
 | `kmet.hikap.alias` | qualified-keyword tag aliases: process-global registry, resolution, `defalias` (§2.9) |
-| `kmet.tui.hikap` | the TUI backend: tag table, `*width*`/`*comp*`, IComponent extension for the engine's ComponentFn, and the TUI-bound entry points (`root`, `compile-tree`, `reconcile!`, `render-lines`, `materialize-ref!`) |
+| `kmet.tui.hikap` | the TUI backend: tag table, `*width*`, IComponent extension for the engine's ComponentFn, and the TUI-bound entry points (`root`, `compile-tree`, `reconcile!`, `render-lines`, `materialize-ref!`) |
 | `kmet.tui.components.*` | host elements (see §10) |
 | `kmet.tui.components.list` | pure shared list mechanics: selection clamping/stepping, viewport windowing, and item lookup |
 | `kmet.tui.theme` | color/styling API, active theme atom, theme files — a TUI leaf loaded by the TUI row; the widgets and extensions read it, app business code does not |
@@ -356,7 +356,7 @@ how the wrapper reaches it:
 ```clojure
 (def search-ref (kmet.hikap.core/ref))
 
-(hiccup/root (fn [_] [:container {} ... [:input {:ref search-ref}] ...]))
+(hikap/root (fn [_] [:container {} ... [:input {:ref search-ref}] ...]))
 
 ;; handle-input / set-focused! — outside render bodies:
 (protocols/handle-input @search-ref data)
@@ -370,12 +370,12 @@ and granularity guidance live in the hikap package README.
 
 TUI render-context specifics:
 
-- **Dynamic `hiccup/*width*`**: bound around bodies for truncation at the
+- **Dynamic `hikap/*width*`**: bound around bodies for truncation at the
   real width; a resize forces one re-derive of affected idle bodies, then
-  they re-cache. `hiccup/*comp*` is the running ComponentFn itself. **Height
-  is not a dynamic**: only width participates in body memoization, so a
-  component whose layout depends on the terminal height (a windowed list)
-  tracks `kmet.tui.core/tui-terminal-size-ref` instead — the render loop
+  they re-cache. **Height is not a dynamic**: only width participates in
+  body memoization, so a component whose layout depends on the terminal
+  height (a windowed list) tracks `kmet.tui.core/tui-terminal-size-ref`
+  instead — the render loop
   publishes the live size before its reaction flush, so a body that derefs
   the ref re-lays out in the same frame as a resize. A panel just re-budgets
   its rows (`kmet.ui.tui.tree-selector`); a standalone frame that must
@@ -391,15 +391,15 @@ TUI render-context specifics:
   computes or cursors for reactive reads (§3.1); equal output skips the diff
   (§2.3). See §4 for where state lives.
 
-### 2.6 Mounting — hiccup/root
+### 2.6 Mounting — hikap/root
 
 Engine mounting and owned compiled-tree rules live in the hikap package
 README. TUI entry point:
 
 ```clojure
-(hiccup/root dock-component)     ; bare fn: shorthand for [fn {}]
-(hiccup/root [:box {:padding 1} …])
-(hiccup/root [[:text "a"] [:text "b"]])   ; seq of roots
+(hikap/root dock-component)     ; bare fn: shorthand for [fn {}]
+(hikap/root [:box {:padding 1} …])
+(hikap/root [[:text "a"] [:text "b"]])   ; seq of roots
 ```
 
 Returns an IComponent: first render compiles/reconciles the tree, later
@@ -410,18 +410,18 @@ container it was handed to; nothing else retains it.
 
 ### 2.7 Headless rendering — trees are data, tests stay plain
 
-`hiccup/render-lines` compiles TREE in the TUI backend and returns the exact
+`hikap/render-lines` compiles TREE in the TUI backend and returns the exact
 lines the frame loop would draw; no tty, no sleeps:
 
 ```clojure
-(hiccup/render-lines [:box {:padding-x 0} [:text "hi"]] 40)
+(hikap/render-lines [:box {:padding-x 0} [:text "hi"]] 40)
 ;; => ["hi"]
 ```
 
 Assert on returned lines directly, or call twice across a state change and
 diff. Trees compiled once for a hold-then-render lifetime
-(`hiccup/compile-tree`) are owned by their holder: dispose them with
-`hiccup/dispose-tree!` on replacement/close. Pure-string leaves may be
+(`hikap/compile-tree`) are owned by their holder: dispose them with
+`hikap/dispose-tree!` on replacement/close. Pure-string leaves may be
 abandoned safely; reactive subtrees may not.
 
 ### 2.8 Borders — glyph sets as data
@@ -709,7 +709,7 @@ package README. TUI lifecycle specifics:
 - Timers/intervals belong in `dispose` — a dropped component must not keep a
   ticker invalidating forever.
 - Trees compiled outside a mount are disposed by their holder via
-  `hiccup/dispose-tree!` — see §2.7.
+  `hikap/dispose-tree!` — see §2.7.
 - Do NOT branch on `(satisfies? SomeProto reify)` under Babashka/SCI —
   satisfies? can return false for sci reify instances. Dispatch through the
   protocol's multimethod instead; this is how extension dialog/widget
@@ -1390,14 +1390,14 @@ The fastest way to see what a component produces: render it headless and
 print the lines —
 
 ```clojure
-(require '[kmet.tui.hikap :as hiccup])
+(require '[kmet.tui.hikap :as hikap])
 
 ;; any tree data …
-(doseq [l (hiccup/render-lines [:box {:padding-x 1} [:text "hi"]] 40)]
+(doseq [l (hikap/render-lines [:box {:padding-x 1} [:text "hi"]] 40)]
   (println l))
 
 ;; … or a live record instance (records pass through compile untouched)
-(doseq [l (hiccup/render-lines my-component 80)]
+(doseq [l (hikap/render-lines my-component 80)]
   (println l))
 ```
 
@@ -1513,7 +1513,7 @@ The repository capture helpers are:
 
 ## 12. Testing & performance invariants
 
-- **Headless first**: `hiccup/render-lines` covers construction, keyed
+- **Headless first**: `hikap/render-lines` covers construction, keyed
   reuse, caching and invalidation without a terminal (§2.7). Real-terminal
   behavior (raw mode, query timeouts, subprocess spawns) belongs in
   `^:slow` tests.
@@ -1556,8 +1556,8 @@ The repository capture helpers are:
 ```
 kmet.app         owns atoms, pure data updates (no component knowledge)
 kmet.ui          fn components (shared def'd computes, with-let local state)
-                + hiccup/root mount points
-kmet.tui        the TUI backend: hiccup facade, macros, protocols, components
+                + hikap/root mount points
+kmet.tui        the TUI backend: hikap facade, macros, protocols, components
                 — generic; no app/chat/session concepts
 kmet.tk         the Tk GUI backend, bb/JVM/Jolt (kmet.tk.core = the backend
                 with the classic :tk/… widget set, kmet.tk.ttk = the
@@ -1614,7 +1614,7 @@ component's own ticker:
 
 ```clojure
 (let [sp (spinner/make-spinner :text "Running..." :active true) ; foreign
-      root (hiccup/root (bash-body state-atom now-atom expanded-atom sp))]
+      root (hikap/root (bash-body state-atom now-atom expanded-atom sp))]
   ...)
 
 (dispose [_this]
@@ -1651,22 +1651,22 @@ measured keeps in §14.4.
 ### 14.1 New UI is a tree
 
 New screens, dialogs, selectors and chrome are fn components + hiccup trees
-over the closed tag set (§2.2): `hiccup/root` for mounted reactive roots,
-`hiccup/compile-tree` for a static frame built once and held (disposed via
-`hiccup/dispose-tree!`, §2.7). Do not extend the legacy imperative style
+over the closed tag set (§2.2): `hikap/root` for mounted reactive roots,
+`hikap/compile-tree` for a static frame built once and held (disposed via
+`hikap/dispose-tree!`, §2.7). Do not extend the legacy imperative style
 (`make-*` + `container-add-child` / `container-replace-children!`); when a
 file mixing both is edited anyway, migrate the rows/frame being touched.
 
 Reference patterns:
 
-- `session_selector` — `hiccup/root` whose body re-derives rows as
+- `session_selector` — `hikap/root` whose body re-derives rows as
   `[:text …]` data from a state atom; the search `Input` is spliced foreign;
   focus/dispose stay imperative.
-- `login_dialog` — `hiccup/root` + `r/tracked-deref` on a row-descriptor
+- `login_dialog` — `hikap/root` + `r/tracked-deref` on a row-descriptor
   atom; the title is built once outside the body so its identity is stable
   across passes, the borders are `[:dynamic-border]` elements.
 - `fork_selector` — `compile-tree` frame + a `track!` list returning strings.
-- `bash_execution` — `hiccup/root` + a long-lived `Spinner` spliced foreign
+- `bash_execution` — `hikap/root` + a long-lived `Spinner` spliced foreign
   (animation identity).
 - `dock`, `status_indicator/make-status-area` — plain fn components over
   app-owned atoms.
@@ -1681,7 +1681,7 @@ re-derived from the state atom inside the tree body — never a rebuilt
   are consumed in order, so a prepend rebuilds every row after it (§2.1);
 - **`:text` takes the pre-styled string** — truncate with
   `u/truncate-to-width` against a known panel width, or read
-  `hiccup/*width*` inside a root body;
+  `hikap/*width*` inside a root body;
 - **live labels are elements** — a match counter, `scope-text`,
   `footer-text` go in the same seq, not through a `text-set!` target.
 
@@ -1689,7 +1689,7 @@ re-derived from the state atom inside the tree body — never a rebuilt
 row per refresh; reconcile reuses unchanged keyed children and returns cache
 hits. Measured on this tree with one row changing:
 
-| rows | imperative rebuild | hiccup rows | hiccup, idle frame |
+| rows | imperative rebuild | tree rows | tree, idle frame |
 |---|---|---|---|
 | 120 | 0.99 ms | 1.04 ms | 0.12 ms |
 | 500 | 13.1 ms | 4.0 ms | 0.51 ms |
@@ -1698,7 +1698,7 @@ hits. Measured on this tree with one row changing:
 A wash at small selector sizes, 3–5× on list-sized content — and the manual
 refresh wiring (`*-refresh!`, `container-replace-children!`) disappears with
 it. The refresh fn becomes a pure state→elements fn, or collapses into a
-`hiccup/root` body reacting to the state atom.
+`hikap/root` body reacting to the state atom.
 
 ### 14.3 Stateful leaves — tag or foreign splice
 
@@ -1854,7 +1854,7 @@ the analysis is not redone:
 - **`extend-via-metadata` protocol dispatch** — foreign components are
   handled by stamps, duck typing and the `ui-custom` adapter (§2.1)
   without the SCI risk.
-- **`hiccup/adopt`** (stamping a spliced foreign record so reconcile owns
+- **`adopt`** (stamping a spliced foreign record so reconcile owns
   it) **— rejected**: `parse-node` classifies every record as `::record`
   regardless of `:dsl/meta`, so a body-spliced stamped record never matches
   its previous item and is never owned; making it real needs reconciler

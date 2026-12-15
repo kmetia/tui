@@ -3,7 +3,7 @@
    points bound to the TUI backend — compile-element/compile-tree/root,
    reconcile!, materialize-ref!, and the headless render-lines surface —
    plus what the engine takes from this backend: the closed host tag
-   table, the width-bound render context (*width*/*comp*), and the
+   table, the width-bound render context (*width*), and the
    IComponent protocol extension for the engine's ComponentFn.
 
    Backend-independent engine surface stays in kmet.hikap.core and is
@@ -44,8 +44,6 @@
   status bars/dialog headers that must truncate at the real width. Read
   only; nil outside a component render.")
 
-(def ^:dynamic *comp*
-  "The ComponentFn whose body is running. nil outside one.")
 (defn- scroll-view-props
   "Resolve :scroll-view props exactly as construction does — an ABSENT key
    takes the default, so :follow-end can be declared false (the old
@@ -497,8 +495,8 @@
    :render-items (fn [items ctx] (protocols/render-all items ctx :c))
    :render (fn [c ctx] (vec (protocols/render c ctx)))
    :render-all (fn [components ctx] (protocols/render-all components ctx))
-   :bind-context (fn [component ctx thunk]
-                   (binding [*width* ctx *comp* component] (thunk)))
+   :bind-context (fn [_component ctx thunk]
+                   (binding [*width* ctx] (thunk)))
    :did-you-mean did-you-mean})
 
 ;; The engine owns the fn-component wrapper; the TUI side teaches it the

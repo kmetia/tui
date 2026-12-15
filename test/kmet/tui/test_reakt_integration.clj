@@ -10,7 +10,7 @@
             [kmet.tui.core :as core]
             [kmet.tui.components.text :as text]
             [kmet.tui.protocols :as protocols]
-            [kmet.tui.hikap :as hicc]
+            [kmet.tui.hikap :as hikap]
             [kmet.hikap.component :as component :refer [with-let]]
             [kmet.reakt.core :as r]))
 
@@ -827,14 +827,14 @@
                        (with-let [_ (swap! cleanups inc)]
                          [:text {:padding-x 0 :padding-y 0} "x"]
                          (finally (swap! cleanups dec))))
-          comp (hicc/compile-tree
+          comp (hikap/compile-tree
                 [:container {}
                  [cleanup-fn {}]
                  (text/make-text "foreign" 0 0)])]
       ;; render once so the with-let store initializes (+1)
       (protocols/render comp 40)
       (t/is (= 1 @cleanups))
-      (#'hicc/dispose-tree! comp)
+      (#'hikap/dispose-tree! comp)
       (t/is (= 0 @cleanups) "finally ran — ownership unwound")
-      (#'hicc/dispose-tree! comp)
+      (#'hikap/dispose-tree! comp)
       (t/is (= 0 @cleanups) "second pass inert — nothing left to unwind"))))
