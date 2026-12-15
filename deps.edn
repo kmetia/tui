@@ -2,9 +2,9 @@
  ;; The standalone TUI project pins its component stack; the :test alias uses
  ;; the sibling checkouts so the suite runs against local hikap/reakt changes.
  :deps {kmet/hikap {:git/url "https://github.com/kmetia/hikap.git"
-                    :git/sha "f9db3d61ae0d0bc9dbaee1d47158e56daecfb2c6"}
+                    :git/sha "963e3994adc2066984865d256ae57d7e7828dc55"}
         kmet/reakt {:git/url "https://github.com/kmetia/reakt.git"
-                    :git/sha "e1e93d384906b208b40106f6035e6186d6ba843c"}
+                    :git/sha "9571711a2adf9e30223b1d03465f86f0d5e7dc79"}
         babashka/fs {:mvn/version "0.5.34"}
         babashka/process {:mvn/version "0.6.26"}
         org.jline/jline-terminal {:mvn/version "4.7.1"}}
