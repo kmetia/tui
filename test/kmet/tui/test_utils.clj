@@ -66,6 +66,11 @@
           (concat cps bmp-emoji-boundaries (map int "abcXY 019 \t\n\u0007")
                   [0x1F300 0x1F1E6 0x1F3FB 0x10000 0x20000]))))
 
+(t/deftest combining-and-keycap-widths
+  (t/is (= 1 (u/visible-width "e\u0301")) "combining accent adds no column")
+  (t/is (= 1 (u/visible-width "m\u0301")))
+  (t/is (= 2 (u/visible-width "\u0023\ufe0f\u20e3")) "keycap sequence is 2 columns"))
+
 (t/deftest fast-path-agrees-with-the-walker
   (t/testing "the hand-picked cases"
     (doseq [s (concat boring-corpus complex-corpus ["" " " "\t" "\n"])]

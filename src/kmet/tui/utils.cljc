@@ -1,7 +1,8 @@
 (ns kmet.tui.utils
   "Text width calculation and wrapping utilities."
   (:require [clojure.string :as str]
-            [kmet.tui.terminal-image :as img]))
+            [kmet.tui.terminal-image :as img]
+            [kmet.tui.unicode :as unicode]))
 
 ;; ─── Cursor marker ────────────────────────────────────────────────────────
 ;; Zero-width APC sequence emitted at cursor position for IME positioning.
@@ -163,231 +164,8 @@
     s))
 
 ;; ─── Width calculation ─────────────────────────────────────────────────────
-
-(def ^:const CJK-START 0x2E80)
-(def ^:const CJK-END 0x9FFF)
-
-(defn- cjk? [cp]
-  (or (and (>= cp CJK-START) (<= cp CJK-END))
-      (and (>= cp 0xAC00) (<= cp 0xD7AF))   ;; Hangul
-      (and (>= cp 0x3000) (<= cp 0x303F))    ;; CJK symbols
-      (and (>= cp 0xFE30) (<= cp 0xFE4F))    ;; CJK compatibility
-      ;; Fullwidth forms — FF61..FFDC are HALFwidth (ｱｲｳ…) and render narrow
-      (and (>= cp 0xFF00) (<= cp 0xFF60))
-      (and (>= cp 0xFFE0) (<= cp 0xFFE6))))
-
-(def ^:private wide-emoji-ranges
-  "Codepoints terminals render as 2-column glyphs BARE: the default-emoji-
-   presentation emoji (Emoji_Presentation=Yes) plus the East Asian Wide/
-   Fullwidth members of the symbol and emoji blocks (pi: rgiEmojiRegex +
-   eastAsianWidth; get-east-asian-width counts ambiguous as narrow). Unicode
-   15.1 emoji-data.txt + EastAsianWidth.txt. Text-presentation forms (✔ ☀ ☑
-   ❤ …) are NOT here — they render narrow bare and turn 2-wide only with
-   U+FE0F (see VS16-EMOJI-BASES)."
-  [[0x231A 0x231B] [0x2329 0x232A] [0x23E9 0x23EC] [0x23F0 0x23F0]
-   [0x23F3 0x23F3] [0x25FD 0x25FE] [0x2614 0x2615] [0x2648 0x2653]
-   [0x267F 0x267F] [0x2693 0x2693] [0x26A1 0x26A1] [0x26AA 0x26AB]
-   [0x26BD 0x26BE] [0x26C4 0x26C5] [0x26CE 0x26CE] [0x26D4 0x26D4]
-   [0x26EA 0x26EA] [0x26F2 0x26F3] [0x26F5 0x26F5] [0x26FA 0x26FA]
-   [0x26FD 0x26FD] [0x2705 0x2705] [0x270A 0x270B] [0x2728 0x2728]
-   [0x274C 0x274C] [0x274E 0x274E] [0x2753 0x2755] [0x2757 0x2757]
-   [0x2795 0x2797] [0x27B0 0x27B0] [0x27BF 0x27BF] [0x2B1B 0x2B1C]
-   [0x2B50 0x2B50] [0x2B55 0x2B55] [0x1F004 0x1F004] [0x1F0CF 0x1F0CF]
-   [0x1F18E 0x1F18E] [0x1F191 0x1F19A] [0x1F1E6 0x1F202] [0x1F210 0x1F23B]
-   [0x1F240 0x1F248] [0x1F250 0x1F251] [0x1F260 0x1F265] [0x1F300 0x1F320]
-   [0x1F32D 0x1F335] [0x1F337 0x1F37C] [0x1F37E 0x1F393] [0x1F3A0 0x1F3CA]
-   [0x1F3CF 0x1F3D3] [0x1F3E0 0x1F3F0] [0x1F3F4 0x1F3F4] [0x1F3F8 0x1F43E]
-   [0x1F440 0x1F440] [0x1F442 0x1F4FC] [0x1F4FF 0x1F53D] [0x1F54B 0x1F54E]
-   [0x1F550 0x1F567] [0x1F57A 0x1F57A] [0x1F595 0x1F596] [0x1F5A4 0x1F5A4]
-   [0x1F5FB 0x1F64F] [0x1F680 0x1F6C5] [0x1F6CC 0x1F6CC] [0x1F6D0 0x1F6D2]
-   [0x1F6D5 0x1F6D7] [0x1F6DC 0x1F6DF] [0x1F6EB 0x1F6EC] [0x1F6F4 0x1F6FC]
-   [0x1F7E0 0x1F7EB] [0x1F7F0 0x1F7F0] [0x1F90C 0x1F93A] [0x1F93C 0x1F945]
-   [0x1F947 0x1F9FF] [0x1FA70 0x1FA7C] [0x1FA80 0x1FA88] [0x1FA90 0x1FABD]
-   [0x1FABF 0x1FAC5] [0x1FACE 0x1FADB] [0x1FAE0 0x1FAE8] [0x1FAF0 0x1FAF8]])
-
-(defn- in-ranges?
-  "Binary search for CP in a sorted vector of [start end] codepoint ranges."
-  [ranges cp]
-  (loop [lo 0, hi (count ranges)]
-    (when (< lo hi)
-      (let [mid (quot (+ lo hi) 2)
-            [a b] (nth ranges mid)]
-        (cond
-          (< cp a) (recur lo mid)
-          (> cp b) (recur (inc mid) hi)
-          :else true)))))
-
-(defn- wide-emoji?
-  "True when CP is a single-codepoint emoji (or an EAW-wide member of the
-   emoji blocks) — terminals render these as 2-column glyphs bare."
-  [cp]
-  (in-ranges? wide-emoji-ranges cp))
-
-(def ^:private vs16-emoji-bases
-  "Text-presentation RGI emoji bases (Emoji=Yes, Emoji_Presentation=No) that
-   stay narrow bare (© ™ ✔ ☀ ☑ ❤ …) but render 2-column with U+FE0F (©️ ™️
-   ✔️ ☀️ ☑️ ❤️ …, pi: RGI_Emoji qualified forms). Keycap bases (# * 0-9)
-   are excluded — their width comes from the enclosing U+20E3, which
-   char-width already counts (1 + 0 + 1 = 2)."
-  [[0x00A9 0x00A9] [0x00AE 0x00AE] [0x203C 0x203C] [0x2049 0x2049]
-   [0x2122 0x2122] [0x2139 0x2139] [0x2194 0x2199] [0x21A9 0x21AA]
-   [0x2328 0x2328] [0x23CF 0x23CF] [0x23ED 0x23EF] [0x23F1 0x23F2]
-   [0x23F8 0x23FA] [0x24C2 0x24C2] [0x25AA 0x25AB] [0x25B6 0x25B6]
-   [0x25C0 0x25C0] [0x25FB 0x25FC] [0x2600 0x2604] [0x260E 0x260E]
-   [0x2611 0x2611] [0x2618 0x2618] [0x261D 0x261D] [0x2620 0x2620]
-   [0x2622 0x2623] [0x2626 0x2626] [0x262A 0x262A] [0x262E 0x262F]
-   [0x2638 0x263A] [0x2640 0x2640] [0x2642 0x2642] [0x265F 0x2660]
-   [0x2663 0x2663] [0x2665 0x2666] [0x2668 0x2668] [0x267B 0x267B]
-   [0x267E 0x267E] [0x2692 0x2692] [0x2694 0x2697] [0x2699 0x2699]
-   [0x269B 0x269C] [0x26A0 0x26A0] [0x26A7 0x26A7] [0x26B0 0x26B1]
-   [0x26C8 0x26C8] [0x26CF 0x26CF] [0x26D1 0x26D1] [0x26D3 0x26D3]
-   [0x26E9 0x26E9] [0x26F0 0x26F1] [0x26F4 0x26F4] [0x26F7 0x26F9]
-   [0x2702 0x2702] [0x2708 0x2709] [0x270C 0x270D] [0x270F 0x270F]
-   [0x2712 0x2712] [0x2714 0x2714] [0x2716 0x2716] [0x271D 0x271D]
-   [0x2721 0x2721] [0x2733 0x2734] [0x2744 0x2744] [0x2747 0x2747]
-   [0x2763 0x2764] [0x27A1 0x27A1] [0x2934 0x2935] [0x2B05 0x2B07]
-   [0x1F170 0x1F171] [0x1F17E 0x1F17F] [0x1F321 0x1F321] [0x1F324 0x1F32C]
-   [0x1F336 0x1F336] [0x1F37D 0x1F37D] [0x1F396 0x1F397] [0x1F399 0x1F39B]
-   [0x1F39E 0x1F39F] [0x1F3CB 0x1F3CE] [0x1F3D4 0x1F3DF] [0x1F3F3 0x1F3F3]
-   [0x1F3F5 0x1F3F5] [0x1F3F7 0x1F3F7] [0x1F43F 0x1F43F] [0x1F441 0x1F441]
-   [0x1F4FD 0x1F4FD] [0x1F549 0x1F54A] [0x1F56F 0x1F570] [0x1F573 0x1F579]
-   [0x1F587 0x1F587] [0x1F58A 0x1F58D] [0x1F590 0x1F590] [0x1F5A5 0x1F5A5]
-   [0x1F5A8 0x1F5A8] [0x1F5B1 0x1F5B2] [0x1F5BC 0x1F5BC] [0x1F5C2 0x1F5C4]
-   [0x1F5D1 0x1F5D3] [0x1F5DC 0x1F5DE] [0x1F5E1 0x1F5E1] [0x1F5E3 0x1F5E3]
-   [0x1F5E8 0x1F5E8] [0x1F5EF 0x1F5EF] [0x1F5F3 0x1F5F3] [0x1F5FA 0x1F5FA]
-   [0x1F6CB 0x1F6CB] [0x1F6CD 0x1F6CF] [0x1F6E0 0x1F6E5] [0x1F6E9 0x1F6E9]
-   [0x1F6F0 0x1F6F0] [0x1F6F3 0x1F6F3]])
-
-(def ^:private text-presentation-modifier-bases
-  "Text-presentation Emoji_Modifier_Base codepoints (☝ ⛹ ✌ ✍ 🏋 🏌 🕴 🕵 🖐):
-   a directly following skin-tone modifier is part of the glyph (☝🏽) and the
-   cluster stays 2 columns. Default-presentation bases are all in
-   WIDE-EMOJI-RANGES and get the same result through the PREV-W zeroing."
-  #{0x261D 0x26F9 0x270C 0x270D 0x1F3CB 0x1F3CC 0x1F574 0x1F575 0x1F590})
-
-(defn- vs16-text-base?
-  "True when CP turns 2-column with an explicit U+FE0F (see VS16-EMOJI-BASES)."
-  [cp]
-  (in-ranges? vs16-emoji-bases cp))
-
-(defn- char-width [cp]
-  (cond
-    (= cp 9) 3                                ;; Tab (pi normalizes tabs to 3 spaces)
-    (< cp 32) 0                                ;; Control chars
-    ;; Zero-width characters
-    (or (== cp 0x200B) (== cp 0x200C) (== cp 0x200D) (== cp 0x200E) (== cp 0x200F)
-        (== cp 0x2060) (== cp 0x2061) (== cp 0x2062) (== cp 0x2063) (== cp 0x2064)
-        (and (>= cp 0xFE00) (<= cp 0xFE0F))  ;; Variation selectors
-        (and (>= cp 0xE0100) (<= cp 0xE01EF))) ;; Variation selectors supplement
-    0
-    (or (cjk? cp) (wide-emoji? cp)) 2
-    :else 1))
-
-(defn- code-point-at
-  "Get the Unicode code point at index i from string s.
-   Pure Clojure implementation (no .codePointAt).
-   Handles surrogate pairs for characters outside the BMP."
-  [s i]
-  (let [c (int (nth s i))]
-    (if (and (>= c 0xD800) (<= c 0xDBFF) (< (inc i) (count s)))
-      ;; High surrogate followed by low surrogate
-      (let [low (int (nth s (inc i)))]
-        (+ 0x10000 (* (- c 0xD800) 0x400) (- low 0xDC00)))
-      c)))
-
-;; Grapheme-aware width: approximates Intl.Segmenter grapheme segmentation
-;; (pi's utils.ts) for the common emoji sequences that terminals render as a
-;; single width-2 glyph — regional-indicator flag pairs, ZWJ chains, and
-;; skin-tone modifiers. Simple emoji (🚀) already measured correctly.
-
-(def ^:private regional-indicator-start 0x1F1E6)
-(def ^:private regional-indicator-end 0x1F1FF)
-(def ^:private skin-tone-start 0x1F3FB)
-(def ^:private skin-tone-end 0x1F3FF)
-(def ^:private zwj-cp 0x200D)
-
-(defn- codepoint-len
-  "Number of string elements the code point at index I of S spans: 2 only
-   when I is a high surrogate paired with a low surrogate (bb/JVM UTF-16
-   strings); 1 on jolt, where every element is a full code point. Derived
-   from the string itself, so the width walkers are index-model-agnostic."
-  [s i]
-  (let [c (int (nth s i))]
-    (if (and (<= 0xD800 c 0xDBFF)
-             (< (inc i) (count s))
-             (let [l (int (nth s (inc i)))]
-               (<= 0xDC00 l 0xDFFF)))
-      2
-      1)))
-
-(defn- skip-vs16
-  "Index past any U+FE0F (emoji variation selector) starting at I of S."
-  [s i n]
-  (loop [i i]
-    (if (and (< i n) (= 0xFE0F (code-point-at s i)))
-      (recur (inc i))
-      i)))
-
-(defn- grapheme-width-and-next
-  "Terminal width of the grapheme cluster starting at index I of S (length N)
-   and the index where the next cluster starts. PREV-W is the preceding
-   cluster's width, used to zero skin-tone modifiers that follow a width-2
-   emoji base."
-  [s i n prev-w]
-  (let [cp (code-point-at s i)
-        len (codepoint-len s i)
-        j (+ i len)
-        vs16? (and (vs16-text-base? cp) (< j n) (= 0xFE0F (code-point-at s j)))
-        w (char-width cp)
-        w (if (and (<= skin-tone-start cp skin-tone-end) (>= prev-w 2)) 0 w)]
-    (cond
-      ;; Flag: two regional indicators form one width-2 glyph
-      (and (<= regional-indicator-start cp regional-indicator-end)
-           (< j n)
-           (<= regional-indicator-start (code-point-at s j) regional-indicator-end))
-      [2 (+ j (codepoint-len s j))]
-
-      ;; Text-presentation modifier base + skin tone (☝🏽 ✌🏽 🏋🏽 …): one
-      ;; width-2 glyph (pi: the RGI unqualified form; default-presentation
-      ;; bases are wide already and the modifier is zeroed below)
-      (and (contains? text-presentation-modifier-bases cp)
-           (< j n)
-           (<= skin-tone-start (code-point-at s j) skin-tone-end))
-      [2 (+ j (codepoint-len s j))]
-
-      ;; ZWJ chain on a 2-wide base: a default-presentation emoji, or a
-      ;; text-presentation base with FE0F (the VS16 between base and ZWJ in
-      ;; ❤️‍🔥 / 🏳️‍🌈 must not break the chain). Non-emoji wide chars (CJK)
-      ;; never chain.
-      (and (or (wide-emoji? cp) vs16?) (< j n)
-           (let [k (skip-vs16 s j n)]
-             (and (< k n) (= zwj-cp (code-point-at s k)))))
-      (let [end (loop [k (skip-vs16 s j n)]
-                  (if (and (< k n) (= zwj-cp (code-point-at s k)))
-                    (let [m (inc k)]
-                      (if (< m n)
-                        (recur (+ m (codepoint-len s m)))
-                        (inc k)))
-                    k))]
-        [2 end])
-
-      ;; VS16 (U+FE0F) after a text-presentation emoji base (© ™ ✔ ☀ ☑ …):
-      ;; explicit emoji presentation → one width-2 glyph (pi: RGI_Emoji
-      ;; qualified form; the bare base alone stays narrow)
-      vs16?
-      [2 (inc j)]
-
-      :else
-      [w j])))
-
-(def ^:private cjk-ranges
-  "`cjk?'s ranges as data — the class builder below must agree with it."
-  [[CJK-START CJK-END] [0xAC00 0xD7AF] [0xFE30 0xFE4F] [0xFF00 0xFF60]
-   [0xFFE0 0xFFE6]])
-
-(def ^:private zero-width-ranges
-  "The explicitly zero-width characters `char-width' returns 0 for."
-  [[0x200B 0x200F] [0x2060 0x2064] [0xFE00 0xFE0F] [0xE0100 0xE01EF]])
+;; Unicode data and grapheme-cluster rules live in kmet.tui.unicode; this
+;; section keeps the ANSI handling and the width fast paths.
 
 (defn- ranges->char-class
   "Java regex character class matching any code point in the [start end]
@@ -406,13 +184,13 @@
    plus the default-emoji-presentation emoji that sit in the BMP
    (U+231A-U+2B55 and friends). The astral emoji ranges are not here — those
    code points go to the walker."
-  (concat cjk-ranges
+  (concat unicode/cjk-ranges
           (keep (fn [[a b]]
                   (cond
                     (>= a 0x10000) nil
                     (>= b 0x10000) [a 0xFFFF]
                     :else [a b]))
-                wide-emoji-ranges)))
+                unicode/wide-emoji-ranges)))
 
 (def ^:private bmp-wide-re
   "`bmp-wide-ranges` compiled: `plain-char-width` adds one column per match."
@@ -427,21 +205,18 @@
 
 (def ^:private walker-ranges
   "Code points whose width a per-character sum gets wrong, i.e. the ones the
-   grapheme walker must decide: the zero-width set and variation selectors
-   (0), regional indicators and skin-tone modifiers (which pair with a
-   neighbour), and every non-BMP code point — the walker steps by code point,
-   so on a UTF-16 host an astral character is one grapheme the arithmetic
-   path would count as two. BMP-wide code points are NOT here: the arithmetic
-   path's wide term (`bmp-wide-re`) covers them."
-  (concat zero-width-ranges [[0x10000 0x10FFFF]]))
+   grapheme walker must decide: shared extenders and zero-width ranges,
+   regional indicators/skin-tone modifiers, and every non-BMP code point — the
+   walker steps by code point, so on a UTF-16 host an astral character is one
+   grapheme the arithmetic path would count as two. BMP-wide code points are
+   NOT here: the arithmetic path's wide term (`bmp-wide-re`) covers them."
+  (concat unicode/extend-ranges unicode/zero-width-ranges [[0x10000 0x10FFFF]]))
 
 (def ^:private width-special-re
   "Presence scan for a code point the width can't simply count as 1: the
-   union of the walker set and the BMP-wide set — the one class the build
-   before this used for both questions. A string of accents, box drawing or
-   punctuation misses it and stays on the narrow arithmetic path with exactly
-   one scan (no extra pass for the wide term), and a CJK/emoji string matches
-   at its first wide code point."
+   union of the walker set and the BMP-wide set. A string of accents, box
+   drawing or punctuation misses it and stays on the narrow arithmetic path
+   with exactly one scan; a CJK/emoji/combining string matches."
   (re-pattern (ranges->char-class (concat walker-ranges bmp-wide-ranges))))
 
 (def ^:private walker-re
@@ -461,11 +236,11 @@
     :else :wide))
 
 (def ^:private plain-control-re
-  "Control characters `char-width' gives 0 (tab is handled separately — 3)."
+  "Control characters `char-width` gives 0 (tab is handled separately — 3)."
   #"[\u0000-\u0008\u000a-\u001f]")
 
 (defn- plain-char-width
-  "Sum of `char-width' for an S with no walker code point, WIDE? being
+  "Sum of `char-width` for an S with no walker code point, WIDE? being
    `width-path`'s verdict: 1 per printable character, 2 per BMP-wide (CJK /
    default-emoji) code point, 0 per control, 3 per tab. The wide term is one
    whole-string `str/replace` (one native pass, no per-match allocation)."
@@ -476,10 +251,14 @@
       (+ base (- (count (str/replace s bmp-wide-re "xx")) (count s)))
       base)))
 
+(defn- grapheme-width-and-next
+  [s i n prev-w]
+  (let [{:keys [width end]} (unicode/grapheme-step s i n prev-w)]
+    [width end]))
+
 (defn- grapheme-width-plain
   "Grapheme-aware width of an ANSI-free string, walked one code point at a
-   time. ~8 µs per code point under babashka/SCI — only for strings that
-   actually contain a walker code point (`walker-ranges`)."
+   time. Only for strings that actually contain a walker code point."
   [s]
   (loop [i 0, n (count s), total 0, prev-w 0]
     (if (>= i n) total
@@ -489,11 +268,9 @@
 (defn- visible-width-plain
   "Visible width of a string that has NO ANSI escape codes.
    Skips the ANSI-stripping step for efficiency. Only strings with a code
-   point the grapheme walker decides (`walker-ranges`: zero-width/variation
-   selectors, pairing emoji, astral) take the ~8 µs/code-point walk; BMP-wide
+   point the grapheme walker decides (`walker-ranges`) take the walk; BMP-wide
    text (CJK, Hangul, fullwidth, BMP emoji) and plain accents/box drawing are
-   arithmetic — one `width-path` scan decides, and the classes come from the
-   walker's own range tables, so the two agree by construction."
+   arithmetic — one `width-path` scan decides."
   [s]
   (if (empty? s) 0
       (if (re-find #"[^\u0020-\u007e]" s)
@@ -557,10 +334,10 @@
                     n (count s)
                     _ (loop [i 0]
                         (when (and (< i n)
-                                   (<= (+ @total (char-width (code-point-at s i))) target))
-                          (let [cp (code-point-at s i)
-                                w (char-width cp)
-                                nchars (codepoint-len s i)]
+                                   (<= (+ @total (unicode/char-width (unicode/code-point-at s i))) target))
+                          (let [cp (unicode/code-point-at s i)
+                                w (unicode/char-width cp)
+                                nchars (unicode/codepoint-len s i)]
                             (swap! sb str (subs s i (+ i nchars)))
                             (swap! total + w)
                             (recur (+ i nchars)))))]
@@ -579,9 +356,9 @@
                     (str sb (active-osc-8-close (str sb)) ellipsis)
                     (if-let [[code end] (ansi-at i)]
                       (recur end total (conj pending code))
-                      (let [cp (code-point-at s i)
-                            w (char-width cp)
-                            nchars (codepoint-len s i)]
+                      (let [cp (unicode/code-point-at s i)
+                            w (unicode/char-width cp)
+                            nchars (unicode/codepoint-len s i)]
                         (if (<= (+ total w) target)
                           (do (.append sb (apply str pending))
                               (.append sb (subs s i (+ i nchars)))
@@ -800,9 +577,9 @@
                        (if-let [[_ clen] (and codes? (= \u001b (nth word j))
                                               (ansi-code-at word j))]
                          (recur (+ j clen) total)
-                         (let [cp (code-point-at word j)
-                               w (char-width cp)
-                               nchars (codepoint-len word j)]
+                         (let [cp (unicode/code-point-at word j)
+                               w (unicode/char-width cp)
+                               nchars (unicode/codepoint-len word j)]
                            ;; Stop only once the piece has visible content —
                            ;; never emit an empty piece (e.g. a styled word
                            ;; starting with a 2-wide char at max-width 1).
@@ -970,9 +747,9 @@
     (loop [i 0 col 0 result []]
       (if (>= i n)
         (apply str result)
-        (let [cp (code-point-at s i)
-              w (char-width cp)
-              nchars (codepoint-len s i)
+        (let [cp (unicode/code-point-at s i)
+              w (unicode/char-width cp)
+              nchars (unicode/codepoint-len s i)
               char-str (subs s i (+ i nchars))]
           (if (>= col (+ start-col length))
             (apply str result)

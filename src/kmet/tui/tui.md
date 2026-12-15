@@ -170,6 +170,7 @@ atom change → reaction dirty → queued → frame flush runs it →
 | `kmet.tui.keys` / `keybindings` | key names, Kitty protocol decoding, keybinding manager |
 | `kmet.tui.autocomplete` / `fuzzy` | editor autocomplete dropdown: slash commands + arguments, plain path completion, gitignore-aware fuzzy `@` file search scoped to the session cwd (tree snapshot refreshed on each new `@` token, cleared on submit/clear via `invalidate-file-cache!`), fuzzy matching |
 | `kmet.tui.utils` | text wrapping, visible width, truncation helpers |
+| `kmet.tui.unicode` | shared Unicode data, width classification, and grapheme-cluster rules (used by `utils` and `components.editing`) |
 | `kmet.tui.border` | box-drawing glyph sets (frames, rules, table junctions) |
 | `kmet.tui.timers` | loop-owned timer registry (§6.1) |
 | `kmet.tui.wake` | park/wake primitive for the idle render loop (§6) |
