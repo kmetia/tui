@@ -356,8 +356,12 @@ rather than mutated — identity-free, their caches absorb rendering;
 containers and fn components keep identity across passes. A host tag with
 an `:apply` in its tag-table spec takes a third path: the changed props are
 patched onto the live instance (setter calls, `bump! :applies` — §11's
-counters) and the instance is kept; only a falsy return rebuilds. Two
-rules govern the patch. First, the tag's STRUCTURAL props (§2.2 lists
+counters) and the instance is kept; only a falsy return rebuilds. In
+`kmet.tui.hikap`, `prop-updater` builds each tag's `:apply` from a
+declarative plan: `:rebuild` keys (compared in constructed form; a change
+declines the patch), `:patch` setter specs (called when the coerced prop
+changed), `:always` configuration setters, and optional `:custom`
+state-write-through gates. Two rules govern the patch. First, the tag's STRUCTURAL props (§2.2 lists
 which) are checked in their constructed form — a nil prop and its default
 are the same component — and decline the patch when they differ. Second, a
 STATE-CARRYING prop (`:value`, `:cursor`, `:text`, `:items`, `:expanded?`)
@@ -1842,7 +1846,7 @@ The repository capture helpers are:
   return booleans: a bb/SCI deftest body that evaluates the subject — or any
   intermediate, including the `flush!` — keeps it in the interpreter frame
   and defeats the collection assertion.
-- New test namespaces are added to the `test` task in `bb.edn`.
+- Test namespaces are discovered from `test/**/*.clj(c)` files that declare `deftest` forms; no `bb.edn` registration step is needed.
 
 ---
 

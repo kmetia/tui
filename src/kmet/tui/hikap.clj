@@ -61,6 +61,56 @@
    :scrollbar-style (or scrollbar-style scroll-view/default-scrollbar-style)
    :scrollbar-hide-delay-ms (or scrollbar-hide-delay-ms 1000)})
 
+(defn- prop-changed?
+  "True when PROP's value (coerced by COERCE, default identity) differs
+   between PREV and PROPS."
+  ([k prev props] (prop-changed? k prev props identity))
+  ([k prev props coerce]
+   (not= (coerce (get prev k)) (coerce (get props k)))))
+
+(defn- same-props?
+  "True when every [prop coerce] in SPECS has the same coerced value in
+   PREV and PROPS."
+  [prev props specs]
+  (every? (fn [[k coerce]] (not (prop-changed? k prev props coerce))) specs))
+
+(defn- patch-props!
+  "Apply [prop coerce setter] specs whose coerced value changed."
+  [component prev props specs]
+  (doseq [[k coerce setter] specs]
+    (let [new-value (coerce (get props k))]
+      (when (not= (coerce (get prev k)) new-value)
+        (setter component new-value)))))
+
+(defn- set-props!
+  "Apply [prop coerce setter] specs unconditionally."
+  [component props specs]
+  (doseq [[k coerce setter] specs]
+    (setter component (coerce (get props k)))))
+
+(defn- prop-updater
+  "Build a tag :apply fn from a declarative prop plan.
+
+   PLAN keys:
+     :resolve — optional (fn [props] -> props) applied to both sides first
+     :rebuild — [[prop coerce] ...] return false when any coerced prop changed
+     :patch   — [[prop coerce setter] ...] call setter only when it changed
+     :always  — [[prop coerce setter] ...] call setter on every pass
+     :custom  — optional (fn [component prev props]) for state writethrough
+                gates, run after the rebuild check and before :patch/:always"
+  [{:keys [resolve rebuild patch always custom]}]
+  (let [resolve (or resolve identity)]
+    (fn [component prev props]
+      (let [prev (resolve prev)
+            props (resolve props)]
+        (if (same-props? prev props rebuild)
+          (do
+            (when custom (custom component prev props))
+            (patch-props! component prev props patch)
+            (set-props! component props always)
+            true)
+          false)))))
+
 (def ^:private tags
   {:text      {:ctor (fn [{:keys [text padding-x padding-y bg-fn]}]
                        (text/make-text text
@@ -95,40 +145,26 @@
                                                 :spinner-color-fn spinner-color-fn
                                                 :message-color-fn message-color-fn))
                   :primary :text
-                  :apply (fn [s prev props]
-                           ;; frames/interval have no faithful setter (the only
-                           ;; one, set-indicator!, switches the spinner to
-                           ;; verbatim rendering and drops the color fn) — a
-                           ;; change there rebuilds. Everything else patches,
-                           ;; and the animation timer is left alone unless
-                           ;; :active actually flips (a rebuild would restart
-                           ;; the animation on every text tick).
-                           (if (or (not= (or (:frames prev) spinner/default-frames)
-                                         (or (:frames props) spinner/default-frames))
-                                   (not= (or (:interval-ms prev) spinner/default-interval-ms)
-                                         (or (:interval-ms props) spinner/default-interval-ms)))
-                             false
-                             (do
-                               (when (not= (boolean (:active props))
-                                           (boolean (:active prev)))
-                                 (if (:active props)
-                                   (spinner/spinner-start! s)
-                                   (spinner/spinner-stop! s)))
-                               (when (not= (or (:text props) "")
-                                           (or (:text prev) ""))
-                                 (spinner/spinner-set-text! s (or (:text props) "")))
-                               (when (not= (or (:prefix props) "  ")
-                                           (or (:prefix prev) "  "))
-                                 (spinner/spinner-set-prefix! s (or (:prefix props) "  ")))
-                               (when (not= (:spinner-color-fn props)
-                                           (:spinner-color-fn prev))
-                                 (spinner/spinner-set-spinner-color-fn!
-                                  s (:spinner-color-fn props)))
-                               (when (not= (:message-color-fn props)
-                                           (:message-color-fn prev))
-                                 (spinner/spinner-set-message-color-fn!
-                                  s (:message-color-fn props)))
-                               true)))}
+                  ;; frames/interval have no faithful setter (the only one,
+                  ;; set-indicator!, switches the spinner to verbatim rendering
+                  ;; and drops the color fn) — a change there rebuilds. The
+                  ;; animation timer is left alone unless :active flips.
+                  :apply
+                  (prop-updater
+                   {:rebuild [[:frames #(or % spinner/default-frames)]
+                              [:interval-ms #(or % spinner/default-interval-ms)]]
+                    :patch
+                    [[:active boolean
+                      (fn [s active?]
+                        (if active?
+                          (spinner/spinner-start! s)
+                          (spinner/spinner-stop! s)))]
+                     [:text #(or % "") spinner/spinner-set-text!]
+                     [:prefix #(or % "  ") spinner/spinner-set-prefix!]
+                     [:spinner-color-fn identity
+                      spinner/spinner-set-spinner-color-fn!]
+                     [:message-color-fn identity
+                      spinner/spinner-set-message-color-fn!]]})}
    :input        {:ctor (fn [{:keys [value cursor focused? on-submit on-escape on-change]}]
                           (let [i (input/make-input)]
                             (when value (input/input-set-value! i value))
@@ -139,33 +175,28 @@
                             (when on-change (input/input-set-on-change! i on-change))
                             i))
                   :primary :value
-                  :apply (fn [i prev props]
-                           ;; a state-carrying prop is written through only
-                           ;; when IT changed, and then coerced like
-                           ;; construction (nil ⇒ empty for :value; nil
-                           ;; :cursor is unmanaged): an unchanged :value or
-                           ;; :cursor never overwrites live state, so typing
-                           ;; survives an unrelated prop change. Callbacks
-                           ;; always apply — configuration, not state.
-                           (when (not= (:value props) (:value prev))
-                             (let [v (or (:value props) "")]
-                               (when (not= v (input/input-get-value i))
-                                 (input/input-set-value! i v))))
-                           (when (and (not= (:cursor props) (:cursor prev))
-                                      (some? (:cursor props)))
-                             (input/input-set-cursor! i (:cursor props)))
-                           ;; :focused? is the element's own emphasis flag
-                           ;; (cursor + key eligibility), NOT input routing —
-                           ;; the DSL has no TUI. Written when it changes, so
-                           ;; a host's imperative set-focused! is never
-                           ;; fought by a re-render of unchanged props (the
-                           ;; equal-props pass skips :apply entirely).
-                           (when (not= (:focused? props) (:focused? prev))
-                             (protocols/set-focused! i (boolean (:focused? props))))
-                           (input/input-set-on-submit! i (:on-submit props))
-                           (input/input-set-on-escape! i (:on-escape props))
-                           (input/input-set-on-change! i (:on-change props))
-                           true)}
+                  ;; :value and :cursor write through only when IT changed
+                  ;; and the new value differs from live state, so typing survives
+                  ;; unrelated prop changes. Callbacks always apply.
+                  :apply
+                  (prop-updater
+                   {:custom
+                    (fn [i prev props]
+                      (when (prop-changed? :value prev props)
+                        (let [v (or (:value props) "")]
+                          (when (not= v (input/input-get-value i))
+                            (input/input-set-value! i v)))))
+                    :patch
+                    [[:cursor identity
+                      (fn [i v] (when (some? v) (input/input-set-cursor! i v)))]
+                     ;; :focused? is element emphasis, not input routing; write
+                     ;; only when it changes so imperative focus is not fought.
+                     [:focused? identity
+                      (fn [i v] (protocols/set-focused! i (boolean v)))]]
+                    :always
+                    [[:on-submit identity input/input-set-on-submit!]
+                     [:on-escape identity input/input-set-on-escape!]
+                     [:on-change identity input/input-set-on-change!]]})}
    :expandable-text {:ctor (fn [{:keys [collapsed-fn expanded-fn
                                         expanded? padding-x padding-y]}]
                              (expandable-text/make-expandable-text
@@ -173,26 +204,19 @@
                               :expanded? (boolean expanded?)
                               :padding-x (or padding-x 0)
                               :padding-y (or padding-y 0)))
-                     :apply (fn [et prev props]
-                              ;; content fns are baked into the inner Text at
-                              ;; construction (a padding/fn change rebuilds;
-                              ;; compared in constructed form, so a missing
-                              ;; padding key equals its 0 default)
-                              (if (or (not= (:collapsed-fn prev) (:collapsed-fn props))
-                                      (not= (:expanded-fn prev) (:expanded-fn props))
-                                      (not= (or (:padding-x prev) 0)
-                                            (or (:padding-x props) 0))
-                                      (not= (or (:padding-y prev) 0)
-                                            (or (:padding-y props) 0)))
-                                false
-                                (do
-                                  ;; :expanded? is the live half, written only
-                                  ;; when IT changed (nil ⇒ collapsed, the
-                                  ;; construct default)
-                                  (when (not= (:expanded? props) (:expanded? prev))
-                                    (expandable-text/expandable-text-set-expanded!
-                                     et (boolean (:expanded? props))))
-                                  true)))}
+                     ;; content fns are baked into the inner Text at
+                     ;; construction; a padding/fn change rebuilds (compared
+                     ;; in constructed form, so missing padding equals 0).
+                     :apply
+                     (prop-updater
+                      {:rebuild [[:collapsed-fn identity]
+                                 [:expanded-fn identity]
+                                 [:padding-x #(or % 0)]
+                                 [:padding-y #(or % 0)]]
+                       :patch [[:expanded? identity
+                                (fn [et v]
+                                  (expandable-text/expandable-text-set-expanded!
+                                   et (boolean v)))]]})}
    :image        {:ctor (fn [{:keys [base64-data mime-type theme
                                      max-width-cells max-height-cells
                                      filename image-id]}]
@@ -220,33 +244,33 @@
                            :on-selection-change on-selection-change
                            :on-key on-key))
                   :primary :items
-                  :apply (fn [sl prev props]
-                           ;; items patch only on a real change, and they
-                           ;; patch PRESERVING the filter + selection: an
-                           ;; items refresh is the same question re-asked,
-                           ;; so it must not eat the user's typed filter
-                           (when (not= (:items prev) (:items props))
-                             (select-list/select-list-set-items!
-                              sl (or (:items props) [])
-                              {:preserve-state? true}))
-                           (select-list/select-list-set-height!
-                            sl (or (:height props) 10))
-                           (select-list/select-list-set-theme!
-                            sl (or (:theme props) select-list/default-theme))
-                           (select-list/select-list-set-header! sl (:header props))
-                           (select-list/select-list-set-no-match-text!
-                            sl (or (:no-match-text props) "  No matching commands"))
-                           (select-list/select-list-set-column-bounds!
-                            sl (:min-primary-column-width props)
-                            (:max-primary-column-width props))
-                           (select-list/select-list-set-truncate-primary!
-                            sl (:truncate-primary props))
-                           (select-list/select-list-set-on-select! sl (:on-select props))
-                           (select-list/select-list-set-on-escape! sl (:on-escape props))
-                           (select-list/select-list-set-on-selection-change!
-                            sl (:on-selection-change props))
-                           (select-list/select-list-set-on-key! sl (:on-key props))
-                           true)}
+                  ;; items patch only on a real change, PRESERVING the filter
+                  ;; and selection: an items refresh is the same question re-asked.
+                  :apply
+                  (prop-updater
+                   {:custom
+                    (fn [sl prev props]
+                      (when (prop-changed? :items prev props)
+                        (select-list/select-list-set-items!
+                         sl (or (:items props) [])
+                         {:preserve-state? true}))
+                      (select-list/select-list-set-column-bounds!
+                       sl (:min-primary-column-width props)
+                       (:max-primary-column-width props)))
+                    :always
+                    [[:height #(or % 10) select-list/select-list-set-height!]
+                     [:theme #(or % select-list/default-theme)
+                      select-list/select-list-set-theme!]
+                     [:header identity select-list/select-list-set-header!]
+                     [:no-match-text #(or % "  No matching commands")
+                      select-list/select-list-set-no-match-text!]
+                     [:truncate-primary identity
+                      select-list/select-list-set-truncate-primary!]
+                     [:on-select identity select-list/select-list-set-on-select!]
+                     [:on-escape identity select-list/select-list-set-on-escape!]
+                     [:on-selection-change identity
+                      select-list/select-list-set-on-selection-change!]
+                     [:on-key identity select-list/select-list-set-on-key!]]})}
    :settings-list {:ctor (fn [{:keys [items theme on-change on-escape
                                       enable-search max-visible
                                       max-description-lines]}]
@@ -262,31 +286,28 @@
                                                                            on-escape))
                              sl))
                    :primary :items
-                   :apply (fn [sl prev props]
-                            ;; the search input is built at construction
-                            ;; (enable-search) — toggling it rebuilds
-                            (if (not= (boolean (:enable-search prev))
-                                      (boolean (:enable-search props)))
-                              false
-                              (do
-                                ;; items patch only on a real change (nil ⇒ []),
-                                ;; preserving the query + selection — an items
-                                ;; refresh must not eat the typed search
-                                (when (not= (:items prev) (:items props))
-                                  (settings-list/settings-list-set-items!
-                                   sl (or (:items props) [])
-                                   {:preserve-state? true}))
-                                (settings-list/settings-list-set-theme!
-                                 sl (or (:theme props) settings-list/default-theme))
-                                (settings-list/settings-list-set-on-change!
-                                 sl (:on-change props))
-                                (settings-list/settings-list-set-on-escape!
-                                 sl (:on-escape props))
-                                (settings-list/settings-list-set-max-visible!
-                                 sl (or (:max-visible props) 10))
-                                (settings-list/settings-list-set-max-description-lines!
-                                 sl (:max-description-lines props))
-                                true)))}
+                   ;; the search input is built at construction
+                   ;; (enable-search) — toggling it rebuilds.
+                   :apply
+                   (prop-updater
+                    {:rebuild [[:enable-search boolean]]
+                     ;; items patch only on a real change (nil ⇒ []),
+                     ;; preserving the query and selection.
+                     :custom
+                     (fn [sl prev props]
+                       (when (prop-changed? :items prev props)
+                         (settings-list/settings-list-set-items!
+                          sl (or (:items props) [])
+                          {:preserve-state? true})))
+                     :always
+                     [[:theme #(or % settings-list/default-theme)
+                       settings-list/settings-list-set-theme!]
+                      [:on-change identity settings-list/settings-list-set-on-change!]
+                      [:on-escape identity settings-list/settings-list-set-on-escape!]
+                      [:max-visible #(or % 10)
+                       settings-list/settings-list-set-max-visible!]
+                      [:max-description-lines identity
+                       settings-list/settings-list-set-max-description-lines!]]})}
    :editor       {:ctor (fn [{:keys [text height padding-x border-fn border
                                      keybindings terminal-rows
                                      on-submit on-change]}]
@@ -301,90 +322,67 @@
                             (when on-change (editor/editor-set-on-change! ed on-change))
                             ed))
                   :primary :text
-                  :apply (fn [ed prev props]
-                           ;; structural props have no setters — a change here
-                           ;; rebuilds (checked before anything is mutated;
-                           ;; a nil border and its :normal default are the
-                           ;; same component, so they compare equal)
-                           (if (or (not= (or (:border prev) :normal)
-                                         (or (:border props) :normal))
-                                   (not= (:border-fn prev) (:border-fn props))
-                                   (not= (:keybindings prev) (:keybindings props)))
-                             false
-                             (do
-                               ;; :text is written only when IT changed (nil ⇒
-                               ;; empty, the construct default) and differs from
-                               ;; live text: editor-set-text! at an equal text
-                               ;; would still reset scroll/undo bookkeeping, and
-                               ;; an unchanged prop must not clobber live typing
-                               (when (not= (:text props) (:text prev))
-                                 (let [t (or (:text props) "")]
-                                   (when (not= t (editor/editor-get-text ed))
-                                     (editor/editor-set-text! ed t))))
-                               (editor/editor-set-height! ed (or (:height props) 12))
-                               (editor/editor-set-padding-x!
-                                ed (or (:padding-x props) 0))
-                               (editor/editor-set-terminal-rows!
-                                ed (:terminal-rows props))
-                               (editor/editor-set-on-submit! ed (:on-submit props))
-                               (editor/editor-set-on-change! ed (:on-change props))
-                               true)))}
+                  ;; structural props have no setters — a change rebuilds.
+                  :apply
+                  (prop-updater
+                   {:rebuild [[:border #(or % :normal)]
+                              [:border-fn identity]
+                              [:keybindings identity]]
+                    ;; :text writes only when IT changed and differs from live
+                    ;; text: set-text! at equal text resets scroll/undo.
+                    :custom
+                    (fn [ed prev props]
+                      (when (prop-changed? :text prev props)
+                        (let [t (or (:text props) "")]
+                          (when (not= t (editor/editor-get-text ed))
+                            (editor/editor-set-text! ed t)))))
+                    :always
+                    [[:height #(or % 12) editor/editor-set-height!]
+                     [:padding-x #(or % 0) editor/editor-set-padding-x!]
+                     [:terminal-rows identity editor/editor-set-terminal-rows!]
+                     [:on-submit identity editor/editor-set-on-submit!]
+                     [:on-change identity editor/editor-set-on-change!]]})}
    :cancellable-loader {:ctor (fn [{:keys [spinner on-abort text]}]
                                 (cancellable-loader/make-cancellable-loader
                                  :spinner (or spinner
                                               (spinner/make-spinner :text text
                                                                     :active true))
                                  :on-abort on-abort))
-                        :apply (fn [cl prev props]
-                                 ;; a changed :spinner prop is a child swap —
-                                 ;; the field has no setter, and assoc-ing one
-                                 ;; would bypass construction (nothing would
-                                 ;; own the replacement), so it rebuilds
-                                 (if (not= (:spinner prev) (:spinner props))
-                                   false
-                                   (do
-                                     ;; :text feeds the DEFAULT spinner at
-                                     ;; construction — with a :spinner prop it
-                                     ;; is ignored, exactly as in the ctor
-                                     (when (and (nil? (:spinner props))
-                                                (not= (or (:text props) "")
-                                                      (or (:text prev) "")))
-                                       (spinner/spinner-set-text!
-                                        (:spinner cl) (or (:text props) "")))
-                                     (when (not= (:on-abort props) (:on-abort prev))
-                                       (cancellable-loader/cancellable-loader-set-on-abort!
-                                        cl (:on-abort props)))
-                                     true)))}
+                        :apply
+                        (prop-updater
+                         ;; a changed :spinner prop is a child swap with no
+                         ;; setter owner, so it rebuilds.
+                         {:rebuild [[:spinner identity]]
+                          ;; :text feeds the DEFAULT spinner at construction —
+                          ;; with a :spinner prop it is ignored, as in the ctor.
+                          :custom
+                          (fn [cl prev props]
+                            (when (and (nil? (:spinner props))
+                                       (prop-changed? :text prev props #(or % "")))
+                              (spinner/spinner-set-text!
+                               (:spinner cl) (or (:text props) ""))))
+                          :patch
+                          [[:on-abort identity
+                            cancellable-loader/cancellable-loader-set-on-abort!]]})}
    :alt-screen-flash
    {:ctor (fn [{:keys [request-render]}]
             (alt-screen-flash/make-alt-screen-flash request-render))
     :primary :request-render
-    :apply (fn [fl prev props]
-             ;; the callback is configuration, not state: patch it through
-             ;; the setter so the pending entries (and their expiry timers)
-             ;; survive — a fresh closure per pass is the norm, and a
-             ;; rebuild would dispose the container and clear the entries
-             (when (not= (:request-render props) (:request-render prev))
-               (alt-screen-flash/alt-screen-flash-set-request-render!
-                fl (:request-render props)))
-             true)}
+    ;; the callback is configuration, not state: patch it through the
+    ;; setter so pending entries (and their expiry timers) survive.
+    :apply (prop-updater
+            {:patch [[:request-render identity
+                      alt-screen-flash/alt-screen-flash-set-request-render!]]})}
    :box       {:ctor (fn [{:keys [padding-x padding-y bg-fn]}]
                        (box/make-box
                         (or padding-x 1) (or padding-y 1) bg-fn))
-               :apply (fn [b prev props]
-                        ;; container :apply is TOTAL — every prop is
-                        ;; expressible, so the subtree is never rebuilt over
-                        ;; a prop change (children keep their state). Props
-                        ;; coerce like the ctor (nil ⇒ default).
-                        (let [px (or (:padding-x props) 1)
-                              py (or (:padding-y props) 1)]
-                          (when (not= px (or (:padding-x prev) 1))
-                            (box/box-set-padding-x! b px))
-                          (when (not= py (or (:padding-y prev) 1))
-                            (box/box-set-padding-y! b py))
-                          (when (not= (:bg-fn props) (:bg-fn prev))
-                            (box/box-set-bg-fn b (:bg-fn props)))
-                          true))
+               ;; container :apply is TOTAL — every prop has a setter, so
+               ;; the subtree is never rebuilt over a prop change (children
+               ;; keep their state). Props coerce like the ctor.
+               :apply (prop-updater
+                       {:patch [[:padding-x #(or % 1) box/box-set-padding-x!]
+                                [:padding-y #(or % 1) box/box-set-padding-y!]
+                                [:bg-fn identity box/box-set-bg-fn]]})
                :lens {:get (fn [c] (vec @(:children c)))
                       :put (fn [c items] (reset! (:children c) (mapv :c items)))}}
    :container {:ctor (fn [_props] (container/make-container []))
@@ -394,12 +392,9 @@
                        (v-stack/make-v-stack [] :gap (or gap 0)))
                ;; :entries? — children of this tag may be stack entry maps
                :entries? true
-               :apply (fn [vs prev props]
-                        ;; total, like :box — v-stack-set-gap! normalizes
-                        ;; exactly as the ctor does
-                        (when (not= (or (:gap props) 0) (or (:gap prev) 0))
-                          (v-stack/v-stack-set-gap! vs (or (:gap props) 0)))
-                        true)
+               ;; total, like :box — v-stack-set-gap! normalizes as the ctor does
+               :apply (prop-updater
+                       {:patch [[:gap #(or % 0) v-stack/v-stack-set-gap!]]})
                :lens {:get (fn [c] (vec @(:entries-atom c)))
                       :put (fn [c items]
                              (reset! (:entries-atom c)
@@ -409,14 +404,10 @@
                                              :gap (or gap 0)
                                              :align (or align :stretch)))
                :entries? true
-               :apply (fn [hs prev props]
-                        ;; total — the setters normalize as the ctor does
-                        (when (not= (or (:gap props) 0) (or (:gap prev) 0))
-                          (h-stack/h-stack-set-gap! hs (or (:gap props) 0)))
-                        (when (not= (or (:align props) :stretch)
-                                    (or (:align prev) :stretch))
-                          (h-stack/h-stack-set-align! hs (or (:align props) :stretch)))
-                        true)
+               ;; total — the setters normalize as the ctor does
+               :apply (prop-updater
+                       {:patch [[:gap #(or % 0) h-stack/h-stack-set-gap!]
+                                [:align #(or % :stretch) h-stack/h-stack-set-align!]]})
                :lens {:get (fn [c] (vec @(:entries-atom c)))
                       :put (fn [c items]
                              (reset! (:entries-atom c)
@@ -436,30 +427,22 @@
                             :scrollbar scrollbar
                             :scrollbar-style scrollbar-style
                             :scrollbar-hide-delay-ms scrollbar-hide-delay-ms)))
-                 :apply (fn [sv prev props]
-                          ;; total — every prop has a setter that coerces like
-                          ;; the ctor (both sides through scroll-view-props)
-                          (let [np (scroll-view-props props)
-                                pp (scroll-view-props prev)]
-                            (when (not= (:follow-end np) (:follow-end pp))
-                              (scroll-view/scroll-view-set-follow-end!
-                               sv (:follow-end np)))
-                            (when (not= (:primary np) (:primary pp))
-                              (scroll-view/scroll-view-set-primary!
-                               sv (:primary np)))
-                            (when (not= (:overscroll np) (:overscroll pp))
-                              (scroll-view/scroll-view-set-overscroll!
-                               sv (:overscroll np)))
-                            (when (not= (:scrollbar np) (:scrollbar pp))
-                              (scroll-view/set-scrollbar! sv (:scrollbar np)))
-                            (when (not= (:scrollbar-style np) (:scrollbar-style pp))
-                              (scroll-view/scroll-view-set-scrollbar-style!
-                               sv (:scrollbar-style np)))
-                            (when (not= (:scrollbar-hide-delay-ms np)
-                                        (:scrollbar-hide-delay-ms pp))
-                              (scroll-view/scroll-view-set-scrollbar-hide-delay-ms!
-                               sv (:scrollbar-hide-delay-ms np)))
-                            true))
+                 ;; total — every prop has a setter that coerces like
+                 ;; the ctor (both sides through scroll-view-props).
+                 :apply (prop-updater
+                         {:resolve scroll-view-props
+                          :patch
+                          [[:follow-end identity
+                            scroll-view/scroll-view-set-follow-end!]
+                           [:primary identity
+                            scroll-view/scroll-view-set-primary!]
+                           [:overscroll identity
+                            scroll-view/scroll-view-set-overscroll!]
+                           [:scrollbar identity scroll-view/set-scrollbar!]
+                           [:scrollbar-style identity
+                            scroll-view/scroll-view-set-scrollbar-style!]
+                           [:scrollbar-hide-delay-ms identity
+                            scroll-view/scroll-view-set-scrollbar-hide-delay-ms!]]})
                  :lens {:get (fn [c] (if-let [ch @(:child-atom c)] [ch] []))
                         :put (fn [c items]
                                (when (> (count items) 1)
