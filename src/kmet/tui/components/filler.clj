@@ -16,7 +16,7 @@
   (:require [kmet.hikap.component :refer [track!]]
             [kmet.tui.macros :refer [defcomponent]]))
 
-(defcomponent Fill nil [lines-atom cache-atom]
+(defcomponent Fill [lines-atom cache-atom]
   (render [this width]
     (track! this width
       (vec (repeat @lines-atom "")))))

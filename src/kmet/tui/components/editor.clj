@@ -1185,20 +1185,20 @@
 
 ;; ─── Editor component ──────────────────────────────────────────────────────
 
-(defcomponent Editor nil [state-atom scroll-offset-atom preferred-col-atom
-                          last-width-atom focused? on-submit on-change
-                          disable-submit padding-x border-fn height-atom
-                          border-atom
-                          undo-stack redo-stack kill-ring last-action
-                          paste-buffer paste-state paste-store paste-counter
-                          jump-mode
-                          history history-idx history-draft
-                          terminal-rows-atom
-                          autocomplete-provider autocomplete-state
-                          autocomplete-list autocomplete-prefix
-                          autocomplete-max-visible autocomplete-theme
-                          action-handlers keybindings
-                          priority-action-handlers top-border-fn-atom]
+(defcomponent Editor [state-atom scroll-offset-atom preferred-col-atom
+                      last-width-atom focused? on-submit on-change
+                      disable-submit padding-x border-fn height-atom
+                      border-atom
+                      undo-stack redo-stack kill-ring last-action
+                      paste-buffer paste-state paste-store paste-counter
+                      jump-mode
+                      history history-idx history-draft
+                      terminal-rows-atom
+                      autocomplete-provider autocomplete-state
+                      autocomplete-list autocomplete-prefix
+                      autocomplete-max-visible autocomplete-theme
+                      action-handlers keybindings
+                      priority-action-handlers top-border-fn-atom]
 
   (render [this width]
     (let [state @state-atom

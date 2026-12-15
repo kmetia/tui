@@ -5,6 +5,7 @@
   (:require [clojure.string :as str]
             [clojure.test :as t]
             [kmet.tui.components.filter-panel :as fp]
+            [kmet.tui.components.list :as list]
             [kmet.tui.keybindings :as tui-kb]
             [kmet.tui.protocols :as protocols]
             [kmet.tui.utils :as u]))
@@ -104,28 +105,28 @@
           "the window scrolls to keep the selection visible")))
 
 (t/deftest test-selection-helpers
-  (t/is (= 1 (fp/index-of #(= % "b") ["a" "b" "c"])))
-  (t/is (nil? (fp/index-of #(= % "z") ["a" "b"])))
-  (t/is (= "a" (fp/item-at ["a" "b"] 0)))
-  (t/is (= "b" (fp/item-at ["a" "b"] 9)) "a stale index clamps to the last item")
-  (t/is (nil? (fp/item-at [] 0))))
+  (t/is (= 1 (list/index-of #(= % "b") ["a" "b" "c"])))
+  (t/is (nil? (list/index-of #(= % "z") ["a" "b"])))
+  (t/is (= "a" (list/item-at ["a" "b"] 0)))
+  (t/is (= "b" (list/item-at ["a" "b"] 9)) "a stale index clamps to the last item")
+  (t/is (nil? (list/item-at [] 0))))
 
 (t/deftest test-visible-window-math
-  (t/is (= [0 2] (fp/visible-window 0 5 2)))
-  (t/is (= [1 3] (fp/visible-window 2 5 2)))
-  (t/is (= [3 5] (fp/visible-window 4 5 2)))
-  (t/is (= [0 0] (fp/visible-window 0 0 2))))
+  (t/is (= [0 2] (list/visible-window 0 5 2)))
+  (t/is (= [1 3] (list/visible-window 2 5 2)))
+  (t/is (= [3 5] (list/visible-window 4 5 2)))
+  (t/is (= [0 0] (list/visible-window 0 0 2))))
 
 (t/deftest test-stepped-selection
-  (t/is (= 1 (fp/stepped-selected :wrap 0 1 3)) "wrap: down from the top")
-  (t/is (= 0 (fp/stepped-selected :wrap 2 1 3)) "wrap: down from the last")
-  (t/is (= 2 (fp/stepped-selected :wrap 0 -1 3)) "wrap: up from the top")
-  (t/is (= 0 (fp/stepped-selected :clamp 0 -1 3)) "clamp: up at the top")
-  (t/is (= 2 (fp/stepped-selected :clamp 2 1 3)) "clamp: down at the last")
-  (t/is (= 0 (fp/stepped-selected :wrap 9 1 3))
+  (t/is (= 1 (list/stepped-selected :wrap 0 1 3)) "wrap: down from the top")
+  (t/is (= 0 (list/stepped-selected :wrap 2 1 3)) "wrap: down from the last")
+  (t/is (= 2 (list/stepped-selected :wrap 0 -1 3)) "wrap: up from the top")
+  (t/is (= 0 (list/stepped-selected :clamp 0 -1 3)) "clamp: up at the top")
+  (t/is (= 2 (list/stepped-selected :clamp 2 1 3)) "clamp: down at the last")
+  (t/is (= 0 (list/stepped-selected :wrap 9 1 3))
         "a stale index is clamped before the step")
-  (t/is (= 0 (fp/stepped-selected :wrap 0 1 0)) "an empty list has no selection")
-  (t/is (= 0 (fp/stepped-selected :clamp 0 -1 0)) "an empty list has no selection"))
+  (t/is (= 0 (list/stepped-selected :wrap 0 1 0)) "an empty list has no selection")
+  (t/is (= 0 (list/stepped-selected :clamp 0 -1 0)) "an empty list has no selection"))
 
 ;; ─── Confirm and search ────────────────────────────────────────────────────
 
@@ -159,7 +160,7 @@
     (press sel "down")
     (press sel "down")
     (press sel "i")
-    (t/is (= 2 (fp/clamp-selected (:selected-idx @(:state-atom sel)) (count (rows sel))))
+    (t/is (= 2 (list/clamp-selected (:selected-idx @(:state-atom sel)) (count (rows sel))))
           "the stored index is preserved (clamped at render)")))
 
 ;; ─── Ctrl+C policies ───────────────────────────────────────────────────────

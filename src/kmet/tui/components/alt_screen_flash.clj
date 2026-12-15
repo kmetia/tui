@@ -16,7 +16,7 @@
 
 (declare alt-screen-flash-dispose!)
 
-(defcomponent AltScreenFlashContainer nil [request-render-fn-atom entries-atom next-id-atom]
+(defcomponent AltScreenFlashContainer [request-render-fn-atom entries-atom next-id-atom]
   (render [_this width]
     (mapv (fn [entry]
             (let [message (u/truncate-to-width (str " " (:message entry) " ") width "")]

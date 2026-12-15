@@ -13,7 +13,7 @@
             [kmet.tui.keybindings :as kb]
             [kmet.tui.components.spinner :as spinner]))
 
-(defcomponent CancellableLoader nil [spinner abort-signal-atom on-abort-fn-atom]
+(defcomponent CancellableLoader [spinner abort-signal-atom on-abort-fn-atom]
   (render [this width]
     (protocols/render (:spinner this) width))
   (handle-input [this data]

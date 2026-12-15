@@ -10,7 +10,7 @@
    [kmet.tui.macros :refer [defcomponent]]
    [kmet.tui.theme :as theme]))
 
-(defcomponent DynamicBorder nil [color-fn border]
+(defcomponent DynamicBorder [color-fn border]
   (render [_this width]
     ;; :none resolves to nil — the dialog asked for no rule, so render no
     ;; line at all (rather than a blank one, which would still cost a row).

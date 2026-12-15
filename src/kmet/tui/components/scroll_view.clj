@@ -32,12 +32,12 @@
    :scroll-view tag can apply it explicitly."
   (fn [text] (str "\u001b[100m" text "\u001b[49m")))
 
-(defcomponent ScrollView nil [child-atom follow-end?-atom primary?-atom overscroll-atom
-                              scrollbar-atom scrollbar-style-atom scrollbar-hide-delay-ms-atom
-                              last-width-atom scroll-top-atom content-height-atom viewport-height-atom
-                              following-end-atom request-render-fn-atom
-                              transient-scrollbar-visible-atom scrollbar-active-atom
-                              scrollbar-hide-timer-id-atom]
+(defcomponent ScrollView [child-atom follow-end?-atom primary?-atom overscroll-atom
+                          scrollbar-atom scrollbar-style-atom scrollbar-hide-delay-ms-atom
+                          last-width-atom scroll-top-atom content-height-atom viewport-height-atom
+                          following-end-atom request-render-fn-atom
+                          transient-scrollbar-visible-atom scrollbar-active-atom
+                          scrollbar-hide-timer-id-atom]
   (render [this width]
     ;; Render the child's FULL content — the caller windows it via
     ;; update-layout! + render-window (render itself never clips).

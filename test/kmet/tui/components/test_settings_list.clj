@@ -172,6 +172,19 @@
     (t/is (= "Theme" (:label item)))
     (t/is (= "dark" (:value item)))))
 
+(t/deftest test-settings-list-stale-selection-clamps-on-read-and-enter
+  (let [s (sl/make-settings-list sample-items)
+        changed (atom [])]
+    (reset! (:on-change-atom s) (fn [id v] (swap! changed conj [id v])))
+    (core/handle-input s K-DOWN)
+    (core/handle-input s K-DOWN)
+    (t/is (= 2 @(:selected-idx-atom s)))
+    (sl/settings-list-set-items!
+     s [{:id :only :label "Only" :value "x" :values ["x" "y"]}]
+     {:preserve-state? true})
+    (core/handle-input s K-ENTER)
+    (t/is (= [[:only "y"]] @changed))))
+
 (t/deftest test-settings-list-get-item-not-found
   (let [s (sl/make-settings-list sample-items)]
     (t/is (nil? (sl/settings-list-get-item s :nonexistent)))))

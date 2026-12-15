@@ -209,6 +209,30 @@
     (core/handle-input s K-DOWN)
     (t/is (= :banana (:value (sl/select-list-get-selected s))))))
 
+(t/deftest test-select-list-fuzzy-filter-selects-rendered-top-match
+  ;; render, get-selected, and Enter all use the same fuzzy-filtered order.
+  (let [s (sl/make-select-list [{:label "one" :value :one}
+                                {:label "two" :value :two}
+                                {:label "three" :value :three}])
+        selected (atom nil)]
+    (reset! (:on-select s) (fn [item] (reset! selected (:value item))))
+    (core/handle-input s "t")
+    (t/is (= "three" (:label (sl/select-list-get-selected s))))
+    (core/handle-input s K-ENTER)
+    (t/is (= :three @selected))))
+
+(t/deftest test-select-list-stale-selection-clamps-on-read-and-enter
+  (let [s (sl/make-select-list sample-items)
+        selected (atom nil)]
+    (reset! (:on-select s) (fn [item] (reset! selected (:value item))))
+    (dotimes [_ 3] (core/handle-input s K-DOWN))
+    (t/is (= :date (:value (sl/select-list-get-selected s))))
+    (sl/select-list-set-items! s [{:label "only" :value :only}]
+                               {:preserve-state? true})
+    (t/is (= :only (:value (sl/select-list-get-selected s))))
+    (core/handle-input s K-ENTER)
+    (t/is (= :only @selected))))
+
 ;; ─── set-items ─────────────────────────────────────────────────────────────
 
 (t/deftest test-select-list-set-items

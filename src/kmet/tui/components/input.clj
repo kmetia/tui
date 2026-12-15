@@ -226,8 +226,8 @@
 
 ;; ─── Input component ────────────────────────────────────────────────────────
 
-(defcomponent Input nil [value-atom cursor-atom on-submit on-escape on-change focused?
-                         paste-buffer paste-state kill-ring last-action undo-stack]
+(defcomponent Input [value-atom cursor-atom on-submit on-escape on-change focused?
+                     paste-buffer paste-state kill-ring last-action undo-stack]
 
   (render [_this width]
     (let [prompt "> "

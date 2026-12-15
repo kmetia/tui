@@ -13,7 +13,7 @@
             [kmet.tui.macros :refer [defcomponent]]
             [kmet.tui.protocols :as protocols]))
 
-(defcomponent DisposalProbe nil [flag-atom render-fn]
+(defcomponent DisposalProbe [flag-atom render-fn]
   (render [_this _width]
     (if render-fn (render-fn) []))
   (dispose [this] (swap! (:flag-atom this) conj :probe)))

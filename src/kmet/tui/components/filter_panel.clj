@@ -10,6 +10,7 @@
             [kmet.hikap.core :as engine]
             [kmet.reakt.core :as r]
             [kmet.tui.components.input :as input]
+            [kmet.tui.components.list :as list]
             [kmet.tui.hikap :as h]
             [kmet.tui.keybindings :as kb]
             [kmet.tui.keys :as keys]
@@ -17,60 +18,9 @@
             [kmet.tui.protocols :as protocols]
             [kmet.tui.theme :as theme]))
 
-;; ─── Pure window/selection helpers ─────────────────────────────────────────
-
-(defn clamp-selected
-  "Clamp SELECTED into [0, max(0, n-1)]."
-  [selected n]
-  (min (max 0 (or selected 0)) (max 0 (dec (or n 0)))))
-
-(defn stepped-selected
-  "The selection after one navigation step of DELTA (-1 up, 1 down) from
-   SELECTED among N items: wrapping (:wrap) or clamped (:clamp) at the ends.
-   The stored selection is clamped to the current range first, so a stale
-   index from a shrunk filter cannot escape the list."
-  [nav selected delta n]
-  (let [idx (clamp-selected selected n)]
-    (cond
-      (zero? n) 0
-      (= :clamp nav) (max 0 (min (dec n) (+ idx delta)))
-      :else (mod (+ idx delta) n))))
-
-(defn select-step!
-  "Apply one navigation step of DELTA (-1 up, 1 down) to the selection in
-   SELECTED-ATOM among N items under NAV (:wrap, or :clamp at the ends) — the
-   shared list navigation for the selectors, so a stale index and an empty
-   list behave the same everywhere (both land in range). Returns nil."
-  [selected-atom nav delta n]
-  (swap! selected-atom #(stepped-selected nav % delta n))
-  nil)
-
-(defn index-of
-  "Index of the first item satisfying PRED, or nil."
-  [pred items]
-  (first (keep-indexed (fn [i item] (when (pred item) i)) items)))
-
-(defn item-at
-  "The item at SELECTED in ITEMS, clamped into range; nil when ITEMS is
-   empty."
-  [items selected]
-  (when (seq items)
-    (nth (vec items) (clamp-selected selected (count items)))))
-
-(defn visible-window
-  "Return [start-idx end-idx] for a window of MAX-VISIBLE rows centred on
-   SELECTED among N items."
-  [selected n max-visible]
-  (let [mv (max 1 (or max-visible 10))
-        n (max 0 (or n 0))
-        sel (clamp-selected selected n)
-        start (max 0 (min (- sel (quot mv 2)) (max 0 (- n mv))))
-        end (min (+ start mv) n)]
-    [start end]))
-
 ;; ─── Component ─────────────────────────────────────────────────────────────
 
-(defcomponent FilterPanel nil
+(defcomponent FilterPanel
               [root search-ref state-atom focused? opts]
 
   (render [this width] (protocols/render (:root this) width))
@@ -80,7 +30,7 @@
           st @state-atom
           filtered ((:items-fn opts) st)
           n (count filtered)
-          selected (clamp-selected (:selected-idx st) n)
+          selected (list/clamp-selected (:selected-idx st) n)
           extra (:extra-key opts)]
       (cond
         ;; Caller keys win first: an extra key may alias a generic
@@ -99,19 +49,19 @@
         (kb/matches-key kmgr data "tui.select.up")
         (do (when (pos? n)
               (swap! state-atom assoc :selected-idx
-                     (stepped-selected (:nav opts) selected -1 n)))
+                     (list/stepped-selected (:nav opts) selected -1 n)))
             nil)
 
         (kb/matches-key kmgr data "tui.select.down")
         (do (when (pos? n)
               (swap! state-atom assoc :selected-idx
-                     (stepped-selected (:nav opts) selected 1 n)))
+                     (list/stepped-selected (:nav opts) selected 1 n)))
             nil)
 
         ;; Enter — hand the highlighted item to :on-select (a no-op when the
         ;; filter matches nothing, pi's guard on selectedModel)
         (kb/matches-key kmgr data "tui.select.confirm")
-        (do (when-let [item (item-at filtered (:selected-idx st))]
+        (do (when-let [item (list/item-at filtered (:selected-idx st))]
               (when-let [cb (:on-select opts)]
                 (cb item)))
             nil)
@@ -164,8 +114,8 @@
           st (r/tracked-deref state-atom)
           filtered ((:items-fn opts) st)
           n (count filtered)
-          selected (clamp-selected (:selected-idx st) n)
-          [start-idx end-idx] (visible-window selected n (:max-visible opts))
+          selected (list/clamp-selected (:selected-idx st) n)
+          [start-idx end-idx] (list/visible-window selected n (:max-visible opts))
           chrome (when-let [f (:chrome opts)] (f th st))
           header (->nodes (:header chrome))
           footer (->nodes (:footer chrome))]

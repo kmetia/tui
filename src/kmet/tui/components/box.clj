@@ -29,7 +29,7 @@
 
 ;; ─── Box record ─────────────────────────────────────────────────────────────
 
-(defcomponent Box nil [children padding-x-atom padding-y-atom bg-fn cache]
+(defcomponent Box [children padding-x-atom padding-y-atom bg-fn cache]
   (render [_this width]
     (let [children @children]
       (if (empty? children)

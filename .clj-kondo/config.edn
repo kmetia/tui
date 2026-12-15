@@ -1,0 +1,4 @@
+{:cljc {:features [:clj]}
+ :lint-as {kmet.hikap.alias/defalias clojure.core/defn}
+ :hooks {:analyze-call {kmet.tui.macros/defcomponent hooks.kmet-macros/defcomponent
+                        kmet.hikap.component/with-let     hooks.kmet-macros/with-let}}}

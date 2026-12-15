@@ -16,7 +16,7 @@
             [kmet.reakt.core :as rag]
             [kmet.reakt.weak :as weak]))
 
-(defcomponent Probe nil [cache-atom render-count-atom body]
+(defcomponent Probe [cache-atom render-count-atom body]
   (render [this width]
     (track! this width
       (swap! (:render-count-atom this) inc)

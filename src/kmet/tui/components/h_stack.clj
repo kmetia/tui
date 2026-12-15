@@ -15,7 +15,7 @@
             [kmet.tui.utils :as u]
             [kmet.tui.components.stack :as stack]))
 
-(defcomponent HStack nil [entries-atom gap-atom align-atom]
+(defcomponent HStack [entries-atom gap-atom align-atom]
   (render [_this width]
     (let [safe-width (max 1 width)
           viewport {:width safe-width :height Long/MAX_VALUE}

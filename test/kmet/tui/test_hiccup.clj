@@ -632,14 +632,14 @@
       (t/is (identical? s1 (deref sref)))
       (t/is (= "t" @(:filter-atom s1)) "unrelated prop change kept the filter")
       (t/is (protocols/focused s1) "focus survives the patch")
-      (t/is (= "two" (:label (select-list/select-list-get-selected s1)))
-            "the typed filter still selects through the patched instance")
+      (t/is (= "three" (:label (select-list/select-list-get-selected s1)))
+            "the typed filter still selects the rendered top match")
       ;; … and a refresh keeps the typed filter too
       (reset! items (conj @items {:label "tango"}))
       (core/render root 40)
       (t/is (= 4 (count @(:items-atom s1))))
       (t/is (= "t" @(:filter-atom s1)) "an items refresh kept the typed filter")
-      (t/is (= "two" (:label (select-list/select-list-get-selected s1)))))))
+      (t/is (= "three" (:label (select-list/select-list-get-selected s1)))))))
 
 (t/deftest select-list-set-items-default-still-resets
   ;; the imperative wholesale-replacement default is unchanged: without
@@ -879,7 +879,7 @@
 
 ;; A FOREIGN component: constructed outside the DSL (no :dsl/meta stamp),
 ;; so reconcile must reuse it by identity and NEVER dispose it.
-(defcomponent ForeignText nil [text-atom cache disposed?]
+(defcomponent ForeignText [text-atom cache disposed?]
   (render [_this _width] [(str/trimr @text-atom)])
   (dispose [_this] (reset! disposed? true)))
 

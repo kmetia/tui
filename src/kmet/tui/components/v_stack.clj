@@ -27,7 +27,7 @@
                              (protocols/render (stack/entry-component e) safe-width))))
         acc))))
 
-(defcomponent VStack nil [entries-atom gap-atom]
+(defcomponent VStack [entries-atom gap-atom]
   (render [_this width]
     (render-entries @entries-atom width @gap-atom))
   (invalidate [this]

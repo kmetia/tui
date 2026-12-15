@@ -165,6 +165,7 @@ atom change → reaction dirty → queued → frame flush runs it →
 | `kmet.hikap.alias` | qualified-keyword tag aliases: process-global registry, resolution, `defalias` (§2.9) |
 | `kmet.tui.hikap` | the TUI backend: tag table, `*width*`/`*comp*`, IComponent extension for the engine's ComponentFn, and the TUI-bound entry points (`root`, `compile-tree`, `reconcile!`, `render-lines`, `materialize-ref!`) |
 | `kmet.tui.components.*` | host elements (see §10) |
+| `kmet.tui.components.list` | pure shared list mechanics: selection clamping/stepping, viewport windowing, and item lookup |
 | `kmet.tui.theme` | color/styling API, active theme atom, theme files — a TUI leaf loaded by the TUI row; the widgets and extensions read it, app business code does not |
 | `kmet.tui.keys` / `keybindings` | key names, Kitty protocol decoding, keybinding manager |
 | `kmet.tui.autocomplete` / `fuzzy` | editor autocomplete dropdown: slash commands + arguments, plain path completion, gitignore-aware fuzzy `@` file search scoped to the session cwd (tree snapshot refreshed on each new `@` token, cleared on submit/clear via `invalidate-file-cache!`), fuzzy matching |
@@ -783,7 +784,7 @@ correct under the batched fallback (§2.5), just not narrow.
 Record components wrap their render body:
 
 ```clojure
-(defcomponent Text nil [text-atom padding-x padding-y bg-fn cache]
+(defcomponent Text [text-atom padding-x padding-y bg-fn cache]
   (render [this width]
     (track! this width ...)))
 ```
@@ -1475,8 +1476,9 @@ Notes:
 
 - Components needing extra protocols (e.g. IFocusable) use a separate
   `extend-type` form after the `defcomponent`.
-- Message-style components carry their kind as DATA: `defcomponent Name
-  kind [fields…]` stamps KIND as the record's first field; dispatch reads
+- Message-style components carry their kind as DATA: `defcomponent`
+  always makes `kind` the record's first field; constructors stamp it via
+  `map->` (`{:kind :user}` etc., nil when omitted), and dispatch reads
   `(:kind component)`. There is no kind protocol.
 - `render` always returns lines, never a tree — the tree level belongs
   above the protocol, in the DSL.

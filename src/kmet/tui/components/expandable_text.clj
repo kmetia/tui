@@ -8,7 +8,7 @@
             [kmet.hikap.component :refer [track! track-deps]]
             [kmet.tui.macros :refer [defcomponent]]))
 
-(defcomponent ExpandableText nil [collapsed-fn expanded-fn expanded?-atom text-comp cache-atom]
+(defcomponent ExpandableText [collapsed-fn expanded-fn expanded?-atom text-comp cache-atom]
   (render [this width]
     (track! this width
       (let [tc @text-comp]

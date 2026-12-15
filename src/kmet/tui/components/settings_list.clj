@@ -15,7 +15,8 @@
             [kmet.tui.utils :as u]
             [kmet.hikap.component :refer [track! track-deps schedule-frame!]]
             [kmet.tui.macros :refer [defcomponent]]
-            [kmet.tui.components.input :as input]))
+            [kmet.tui.components.input :as input]
+            [kmet.tui.components.list :as list]))
 
 ;; ─── Key dispatch ─────────────────────────────────────────────────────────
 
@@ -46,16 +47,6 @@
                                        (str/lower-case filter-text)))
              items)
     items))
-
-(defn- visible-window
-  "The [start end) item index window to render (pi: renderMainList scroll
-   window): the selection centered within MAX-VISIBLE, clamped to the item
-   count."
-  [selected max-visible n]
-  (let [start (max 0 (min (- selected (quot max-visible 2))
-                          (- n max-visible)))
-        end (min (+ start max-visible) n)]
-    [start end]))
 
 (defn- add-hint!
   "Push the blank line + usage hint (pi: addHintLine)."
@@ -140,11 +131,11 @@
 
 ;; ─── SettingsList component ─────────────────────────────────────────────────
 
-(defcomponent SettingsList nil [items-atom selected-idx-atom filter-atom
-                                focused? theme-atom cache-atom
-                                on-change-atom on-escape-atom
-                                search-enabled? max-visible max-description-lines
-                                search-input-atom submenu-atom]
+(defcomponent SettingsList [items-atom selected-idx-atom filter-atom
+                            focused? theme-atom cache-atom
+                            on-change-atom on-escape-atom
+                            search-enabled? max-visible max-description-lines
+                            search-input-atom submenu-atom]
 
   (render [this width]
     ;; An open submenu renders instead of the list (pi: render). Deliberately
@@ -157,15 +148,13 @@
       (track! this width
         (let [items @items-atom
               flt @filter-atom
-              selected @selected-idx-atom
               theme @theme-atom
               search? @search-enabled?
               search-input @search-input-atom
               max-visible @max-visible
               display (display-items items flt search?)
               n (count display)
-              selected (min selected (max 0 (dec n)))
-              _ (reset! selected-idx-atom selected)
+              selected (list/clamp-selected @selected-idx-atom n)
               lines (volatile! [])]
         ;; pi: the search input renders at the top, followed by a blank line.
         ;; Its focused?/value atoms affect the baked lines — declare them so
@@ -186,7 +175,7 @@
                 (add-hint! lines theme width search?))
 
             :else
-            (let [[start end] (visible-window selected max-visible n)
+            (let [[start end] (list/visible-window selected n max-visible)
                   max-label (min max-label-width
                                  (reduce (fn [w item]
                                            (max w (u/visible-width (str (:label item)))))
@@ -234,7 +223,7 @@
             search-input @search-input-atom
             display (display-items items flt search?)
             n (count display)
-            selected @selected-idx-atom]
+            selected (list/clamp-selected @selected-idx-atom n)]
         (cond
         ;; Escape — close
           (kb/global-match? data "tui.select.cancel")
@@ -243,12 +232,12 @@
 
         ;; Down / Ctrl+n — wrap around (pi; ctrl+n rides the id)
           (kb/global-match? data "tui.select.down")
-          (do (when (pos? n) (swap! selected-idx-atom #(mod (inc %) n)))
+          (do (when (pos? n) (list/select-step! selected-idx-atom :wrap 1 n))
               nil)
 
         ;; Up / Ctrl+p — wrap around (pi; ctrl+p rides the id)
           (kb/global-match? data "tui.select.up")
-          (do (when (pos? n) (swap! selected-idx-atom #(mod (dec %) n)))
+          (do (when (pos? n) (list/select-step! selected-idx-atom :wrap -1 n))
               nil)
 
         ;; Enter, or Space when not searching (or the query is empty) —
@@ -256,11 +245,10 @@
           (or (kb/global-match? data "tui.select.confirm")
               (and (keys/matches-key? data "space")
                    (or (not search?) (empty? flt))))
-          (do (when (pos? n)
-                (let [item (nth display selected)]
-                  (if (:submenu item)
-                    (open-submenu! this item selected)
-                    (cycle-value! this display selected 1))))
+          (do (when-let [item (list/item-at display selected)]
+                (if (:submenu item)
+                  (open-submenu! this item selected)
+                  (cycle-value! this display selected 1)))
               nil)
 
         ;; Search enabled — everything else goes to the search input (pi)
@@ -332,7 +320,8 @@
    the first row) — a wholesale replacement is a new question. Pass
    :preserve-state? true to keep the current query and selection, the
    declarative :items patch path: an items refresh must not eat the user's
-   query (a selection left out of range is clamped by render)."
+   query (a selection left out of range is clamped on read by render and
+   input handling)."
   ([sl items] (settings-list-set-items! sl items nil))
   ([sl items {:keys [preserve-state?]}]
    (reset! (:items-atom sl) items)

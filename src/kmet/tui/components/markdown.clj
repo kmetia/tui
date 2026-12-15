@@ -731,9 +731,9 @@
 
 ;; ─── Markdown component ───────────────────────────────────────────────────
 
-(defcomponent Markdown nil [text-atom theme-atom padding-x-atom
-                            default-style-atom transform-atom
-                            border-atom block-cache-atom cache-atom]
+(defcomponent Markdown [text-atom theme-atom padding-x-atom
+                        default-style-atom transform-atom
+                        border-atom block-cache-atom cache-atom]
   (render [this width]
     (track! this width
       (let [padding-x @padding-x-atom

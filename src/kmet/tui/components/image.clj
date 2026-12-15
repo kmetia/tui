@@ -26,9 +26,9 @@
                                 :filename (:filename (:options comp))))
      width)))
 
-(defcomponent ImageComponent nil [base64-data mime-type dimensions
-                                  theme-atom options image-id-atom
-                                  cache-atom]
+(defcomponent ImageComponent [base64-data mime-type dimensions
+                              theme-atom options image-id-atom
+                              cache-atom]
   (render [this width]
     (track! this width
       (let [caps (img/get-capabilities)

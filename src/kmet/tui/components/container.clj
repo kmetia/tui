@@ -6,7 +6,7 @@
   (:require [kmet.tui.protocols :as protocols]
             [kmet.tui.macros :refer [defcomponent]]))
 
-(defcomponent Container nil [children lines-cache]
+(defcomponent Container [children lines-cache]
   (render [_this width]
     ;; children always render (each at its own cache); the concatenation is
     ;; reused while they return the objects they returned last pass

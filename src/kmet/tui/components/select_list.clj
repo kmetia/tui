@@ -5,6 +5,7 @@
    `  (N/M)` scroll info, `  No matching commands` empty state."
   (:require [clojure.string :as str]
             [kmet.tui.fuzzy :as fuzzy]
+            [kmet.tui.components.list :as list]
             [kmet.tui.protocols :as protocols]
             [kmet.tui.keys :as keys]
             [kmet.tui.keybindings :as kb]
@@ -51,6 +52,16 @@
                   (if (= (nth pattern pi) (nth text ti))
                     (recur (inc pi) (inc ti) (+ score (- n ti)))
                     (recur pi (inc ti) score)))))))))
+
+(defn- filtered-items
+  "The items SelectList renders and navigates under FILTER-STR: all items
+   when the filter is empty, otherwise fuzzy matches ordered by score-match."
+  [items filter-str]
+  (if (empty? filter-str)
+    items
+    (vec (sort-by #(- (score-match filter-str (:label %)))
+                  (clojure.core/filter #(fuzzy/subsequence-match? filter-str (:label %))
+                                       items)))))
 
 (defn- display-value [item]
   (or (:label item) (:value item) ""))
@@ -128,19 +139,19 @@
 (defn- notify-selection-change!
   "Pi: notifySelectionChange — fire :on-selection-change with the item now
    selected after a navigation key moves the selection."
-  [sl filtered n]
+  [sl filtered]
   (when-let [cb @(:on-selection-change sl)]
-    (when (pos? n)
-      (cb (nth filtered (min @(:selected-idx-atom sl) (dec n)))))))
+    (when-let [item (list/item-at filtered @(:selected-idx-atom sl))]
+      (cb item))))
 
 ;; ─── SelectList component ───────────────────────────────────────────────────
 
-(defcomponent SelectList nil [items-atom selected-idx-atom filter-atom
-                              on-select on-escape on-selection-change
-                              focused? theme-atom height-atom cache-atom
-                              header-atom no-match-text-atom
-                              min-primary-column-atom max-primary-column-atom
-                              truncate-primary-atom on-key]
+(defcomponent SelectList [items-atom selected-idx-atom filter-atom
+                          on-select on-escape on-selection-change
+                          focused? theme-atom height-atom cache-atom
+                          header-atom no-match-text-atom
+                          min-primary-column-atom max-primary-column-atom
+                          truncate-primary-atom on-key]
 
   (render [this width]
     (track! this width
@@ -153,19 +164,13 @@
             min-col @min-primary-column-atom
             max-col @max-primary-column-atom
             truncate-fn @truncate-primary-atom
-            filtered (if (empty? filter-str)
-                       items
-                       (vec (->> items
-                                 (clojure.core/filter #(fuzzy/subsequence-match? filter-str (:label %)))
-                                 (sort-by #(- (score-match filter-str (:label %)))))))
+            filtered (filtered-items items filter-str)
             n (count filtered)
-            selected (min @selected-idx-atom (max 0 (dec n)))
-            _ (reset! selected-idx-atom selected)
+            selected (list/clamp-selected @selected-idx-atom n)
             ;; Pi: viewport is centered on the selection
             ;; (startIndex = max(0, min(selected - floor(height/2), n - height)))
-            start-idx (max 0 (min (- selected (quot height 2)) (- n height)))
-            visible (subvec filtered start-idx
-                            (min (+ start-idx height) n))
+            [start-idx end-idx] (list/visible-window selected n height)
+            visible (subvec filtered start-idx end-idx)
             lines (volatile! [])]
         ;; Optional header (kmet extension — pi's SelectList renders items only)
         (when (seq header)
@@ -182,7 +187,7 @@
                                      col-width truncate-fn))))))
         ;; Scroll info — pi: shown when the viewport is clipped at either end,
         ;; truncated to the terminal width (pi: truncateToWidth(text, width-2))
-        (when (or (pos? start-idx) (< (+ start-idx height) n))
+        (when (or (pos? start-idx) (< end-idx n))
           (let [scroll-text (str "  (" (inc selected) "/" n ")")]
             (vswap! lines conj
                     ((:scroll-info theme)
@@ -194,16 +199,15 @@
       nil
       (let [items @items-atom
             filter-str @filter-atom
-            filtered (if (empty? filter-str)
-                       items
-                       (vec (clojure.core/filter #(fuzzy/subsequence-match? filter-str (:label %)) items)))
+            filtered (filtered-items items filter-str)
             n (count filtered)
-            selected @selected-idx-atom]
+            selected (list/clamp-selected @selected-idx-atom n)]
         (cond
         ;; Enter — select
-          (and (kb/global-match? data "tui.select.confirm") (pos? n))
-          (do (when-let [cb @on-select]
-                (cb (nth filtered selected)))
+          (kb/global-match? data "tui.select.confirm")
+          (do (when-let [item (list/item-at filtered selected)]
+                (when-let [cb @on-select]
+                  (cb item)))
               nil)
 
         ;; Escape — cancel
@@ -214,46 +218,43 @@
         ;; Down — pi wraps to the top at the bottom (ctrl+n rides the id)
           (kb/global-match? data "tui.select.down")
           (do (when (pos? n)
-                (if (= selected (dec n))
-                  (reset! selected-idx-atom 0)
-                  (swap! selected-idx-atom inc))
-                (notify-selection-change! this filtered n))
+                (list/select-step! selected-idx-atom :wrap 1 n)
+                (notify-selection-change! this filtered))
               nil)
 
         ;; Up — pi wraps to the bottom at the top (ctrl+p rides the id)
           (kb/global-match? data "tui.select.up")
           (do (when (pos? n)
-                (if (zero? selected)
-                  (reset! selected-idx-atom (dec n))
-                  (swap! selected-idx-atom dec))
-                (notify-selection-change! this filtered n))
+                (list/select-step! selected-idx-atom :wrap -1 n)
+                (notify-selection-change! this filtered))
               nil)
 
         ;; Page down — shift+pageDown (the select-list's own key; plain
         ;; pageDown is the viewport transcript scroll, pi parity)
           (keys/matches-key? data (keys/shift "pageDown"))
           (do (when (pos? n)
-                (swap! selected-idx-atom #(min (+ % @height-atom) (max 0 (dec n))))
-                (notify-selection-change! this filtered n))
+                (reset! selected-idx-atom (min (+ selected @height-atom) (dec n)))
+                (notify-selection-change! this filtered))
               nil)
 
         ;; Page up
           (keys/matches-key? data (keys/shift "pageUp"))
-          (do (swap! selected-idx-atom #(max 0 (- % @height-atom)))
-              (notify-selection-change! this filtered n)
+          (do (when (pos? n)
+                (reset! selected-idx-atom (max 0 (- selected @height-atom))))
+              (notify-selection-change! this filtered)
               nil)
 
         ;; Home (kmet: tui.select.first)
           (kb/global-match? data "tui.select.first")
           (do (reset! selected-idx-atom 0)
-              (notify-selection-change! this filtered n)
+              (notify-selection-change! this filtered)
               nil)
 
         ;; End (kmet: tui.select.last)
           (kb/global-match? data "tui.select.last")
           (do (when (pos? n)
                 (reset! selected-idx-atom (dec n))
-                (notify-selection-change! this filtered n))
+                (notify-selection-change! this filtered))
               nil)
 
         ;; Backspace — remove last filter char (the editor's delete id, so a
@@ -344,8 +345,8 @@
    reset too — a wholesale replacement is a new question. Pass
    :preserve-state? true to keep them, the declarative :items patch path:
    there an items change is a refresh of the SAME question, so it must not
-   eat the user's typed filter (a selection left out of range is clamped by
-   render)."
+   eat the user's typed filter (a selection left out of range is clamped on
+   read by render, input handling, and select-list-get-selected)."
   ([sl items] (select-list-set-items! sl items nil))
   ([sl items {:keys [preserve-state?]}]
    (reset! (:items-atom sl) items)
@@ -366,15 +367,13 @@
   (reset! (:filter-atom sl) filter)
   (reset! (:selected-idx-atom sl) 0))
 
-(defn select-list-get-selected [sl]
+(defn select-list-get-selected
+  "The item currently highlighted under the active filter, or nil when the
+   list is empty. Uses the same filtered/ordered view as render."
+  [sl]
   (let [items @(:items-atom sl)
-        filter-str @(:filter-atom sl)
-        filtered (if (empty? filter-str)
-                   items
-                   (vec (clojure.core/filter #(fuzzy/subsequence-match? filter-str (:label %)) items)))
-        idx @(:selected-idx-atom sl)]
-    (when (and (seq filtered) (>= idx 0) (< idx (count filtered)))
-      (nth filtered idx))))
+        filter-str @(:filter-atom sl)]
+    (list/item-at (filtered-items items filter-str) @(:selected-idx-atom sl))))
 
 (defn select-list-set-theme! [sl theme]
   (reset! (:theme-atom sl) theme))

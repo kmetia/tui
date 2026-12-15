@@ -69,9 +69,9 @@
            (when (seq frame) (str frame " "))
            (msg-fn @(:text-atom spinner))))))
 
-(defcomponent Spinner nil [active-atom text-atom start-atom frames-atom interval-ms-atom
-                           prefix-atom spinner-color-fn-atom message-color-fn-atom
-                           verbatim-atom]
+(defcomponent Spinner [active-atom text-atom start-atom frames-atom interval-ms-atom
+                       prefix-atom spinner-color-fn-atom message-color-fn-atom
+                       verbatim-atom]
   (render [_this width]
     (if-not @active-atom
       []  ;; invisible when inactive

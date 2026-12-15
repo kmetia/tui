@@ -79,7 +79,7 @@
 (defmacro defcomponent
   "Define a TUI component: a defrecord implementing protocols/IComponent.
 
-     (defcomponent Name kind [field...]
+     (defcomponent Name [field...]
        (render [this width] ...)          ; required
        (handle-input [this data] ...)     ; optional — defaults to no-op
        (invalidate [this] ...))           ; optional — cache clear prepended
@@ -91,21 +91,21 @@
    method for additional side effects (delegating to children, firing
    request-render).
 
-   KIND is stamped as the record's FIRST FIELD (kind-as-data, tui.md §8):
-   a keyword like :user / :assistant / :tool / :custom for message
-   components, or nil for plain tui components (Text, Spacer, footer...).
-   Dispatch reads (:kind component) — there is no IComponentKind
-   protocol. Construct via map-> (kind defaults to nil when absent from
-   the map). Components that need additional protocols (IFocusable) keep
-   a separate extend-type form after the call. The expansion requires
-   kmet.tui.protocols first, so component namespaces load standalone
+   The record always has `kind` as its FIRST FIELD (kind-as-data, tui.md
+   §8). Plain TUI components leave it nil by constructing via map-> without
+   :kind; message components construct via map-> and pass :kind (:user /
+   :assistant / :tool / :custom). Dispatch reads (:kind component) — there
+   is no IComponentKind protocol. Components that need additional
+   protocols (IFocusable) keep a separate extend-type form after the call.
+   The expansion requires kmet.tui.protocols first, so component
+   namespaces load standalone
    (their own ns need not require it — clj-kondo would flag that as
    unused); the symbol is inserted literally (`~'`) so a template bare
    `kmet.tui.protocols` cannot be resolved by syntax-quote at
    macro-definition time into `kmet.hikap.component/kmet.tui.protocols` when
    this namespace is compiled before protocols is loaded (jolt's all-ns
    exposes vendored namespaces before they are loaded)."
-  [name _kind fields & body]
+  [name fields & body]
   (let [render (body-method body 'render)]
     (when-not render
       (throw (ex-info "defcomponent requires a render method" {:name name})))
