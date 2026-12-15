@@ -329,7 +329,7 @@
 ;; Overlay stack entry. Mutable fields hold atoms so the handle keeps
 ;; identity across set-hidden!/focus/retarget mutations (kmet convention:
 ;; atoms for mutable state).
-(defrecord Overlay [component options hidden? focus-order])
+(defrecord Overlay [component options hidden? focus-order released?])
 
 ;; ─── Layout resolution (pi: resolveOverlayLayout + anchors) ────────────────
 
@@ -435,13 +435,16 @@
      :padding-x / :padding-y — inner padding (default 0)
    Legacy kmet keys :x / :y / :height map to :col / :row / :max-height.
    Returns an OverlayHandle map (pi: OverlayHandle): :hide, :set-hidden!,
-   :is-hidden?, :focus, :unfocus (with {:target comp} or nil), :is-focused?."
+   :is-hidden?, :focus, :unfocus (with {:target comp} or nil), :is-focused?.
+   :unfocus releases a focused overlay without hiding it: it stays visible but
+   stops capturing input until :focus or showing it again."
   [tui component & {:as options}]
   (let [options (normalize-overlay-options options)
         entry (map->Overlay {:component component
                              :options options
                              :hidden? (atom false)
-                             :focus-order (atom (swap! (:focus-order-counter tui) inc))})]
+                             :focus-order (atom (swap! (:focus-order-counter tui) inc))
+                             :released? (atom false)})]
     (swap! (:overlays tui) conj entry)
     (when-not (:non-capturing options)
       (when (overlay-visible? tui entry)
@@ -463,13 +466,21 @@
            true)
          true)))
 
+(defn- overlay-capturing?
+  "True when ENTRY is visible and allowed to capture input: not hidden or
+   invisible via :visible, not :non-capturing, and not explicitly released
+   by :unfocus."
+  [tui entry]
+  (and (not (:non-capturing (:options entry)))
+       (not @(:released? entry))
+       (overlay-visible? tui entry)))
+
 (defn- get-topmost-visible-overlay
   "Visual-frontmost visible capturing overlay by focus order
-   (pi: getTopmostVisibleOverlay)."
+   (pi: getTopmostVisibleOverlay). Released overlays do not capture."
   [tui]
   (reduce (fn [top o]
-            (if (and (not (:non-capturing (:options o)))
-                     (overlay-visible? tui o)
+            (if (and (overlay-capturing? tui o)
                      (or (nil? top) (> @(:focus-order o) @(:focus-order top))))
               o
               top))
@@ -549,23 +560,26 @@
                       ;; guard instead of reaching an invisible dialog
                       (when (identical? (:component entry) @(:focused-component tui))
                         (tui-set-focus tui (overlay-restore-target tui entry)))
-                      (when (and (not (:non-capturing (:options entry)))
-                                 (overlay-visible? tui entry))
-                        (reset! (:focus-order entry) (swap! (:focus-order-counter tui) inc))
-                        (tui-set-focus tui (:component entry))))
+                      (do
+                        (reset! (:released? entry) false)
+                        (when (overlay-capturing? tui entry)
+                          (reset! (:focus-order entry) (swap! (:focus-order-counter tui) inc))
+                          (tui-set-focus tui (:component entry)))))
                     (tui-request-render tui)))
    :is-hidden? (fn [] @(:hidden? entry))
    :focus (fn []
             (when (and (some #(identical? % entry) @(:overlays tui))
                        (overlay-visible? tui entry))
+              (reset! (:released? entry) false)
               (reset! (:focus-order entry) (swap! (:focus-order-counter tui) inc))
               (tui-set-focus tui (:component entry))
               (tui-request-render tui)))
-   ;; Releases input now; the dispatch modality guard re-snaps to a still
-   ;; visible capturing overlay on the next key unless {:target comp} was
-   ;; given AND comp holds focus... it does not stick: modality wins.
+   ;; Release the overlay without hiding it: it stays visible but no longer
+   ;; captures, so the modality guard leaves focus on the target (or the
+   ;; fallback/home) until :focus or showing it again clears the release.
    :unfocus (fn [& [unfocus-options]]
               (when (identical? (:component entry) @(:focused-component tui))
+                (reset! (:released? entry) true)
                 (tui-set-focus tui (if (some? unfocus-options)
                                      (:target unfocus-options)
                                      (overlay-restore-target tui entry)))
@@ -995,10 +1009,10 @@
       ;; alive).
       (when-not (or (:consumed chained) (empty? data))
         (try
-          ;; Modality invariant: while a visible capturing overlay exists,
-          ;; input belongs to its component - whatever else grabbed focus
-          ;; (including a hidden/removed overlay) hands it back before
-          ;; delivery. Replaces pi's blocked/eligible restore machine.
+          ;; Modality invariant: while a visible capturing (non-released)
+          ;; overlay exists, input belongs to its component - whatever else
+          ;; grabbed focus (including a hidden/removed overlay) hands it back
+          ;; before delivery. Replaces pi's blocked/eligible restore machine.
           (if-let [cap (get-topmost-visible-overlay tui)]
             (when-not (identical? (:component cap) @(:focused-component tui))
               (tui-set-focus tui (:component cap)))

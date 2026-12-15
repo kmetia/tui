@@ -399,7 +399,7 @@
         (t/is (true? (core/tui-has-overlay? tui)) "overlay is visible again")))))
 
 (t/deftest test-handle-unfocus-target
-  (testing "unfocus with an explicit target hands focus to it"
+  (testing "unfocus with an explicit target keeps focus there across input"
     (let [tui (core/create-tui nil)
           a (leaf)
           b (leaf)
@@ -411,11 +411,16 @@
         ((:unfocus h) {:target (:comp b)})
         (t/is (identical? (:comp b) @(:focused-component tui)))
         (t/is (false? ((:is-focused? h))))
-        (t/is (true? (core/tui-has-overlay? tui)) "overlay stays visible")))))
+        (t/is (true? (core/tui-has-overlay? tui)) "overlay stays visible")
+        ((var kmet.tui.core/dispatch-input!) tui "y")
+        (t/is (identical? (:comp b) @(:focused-component tui))
+              "the released overlay does not reclaim input")
+        ((:focus h))
+        (t/is (identical? (:comp o) @(:focused-component tui)))
+        (t/is (true? ((:is-focused? h))) "focus clears the release")))))
 
 (t/deftest test-handle-unfocus-no-target
-  (testing "unfocus without a target releases input to home; modality
-           re-snaps on the next key"
+  (testing "unfocus without a target releases input to home and stays released"
     (let [tui (core/create-tui nil)
           a (leaf)
           got-o (atom nil)
@@ -433,9 +438,9 @@
         (t/is (identical? (:comp a) @(:focused-component tui))
               "released to home")
         ((var kmet.tui.core/dispatch-input!) tui "x")
-        (t/is (identical? o @(:focused-component tui))
-              "modality re-snaps to the visible overlay")
-        (t/is (= "x" @got-o) "the key went to the overlay, not home")))))
+        (t/is (identical? (:comp a) @(:focused-component tui))
+              "the released overlay does not reclaim focus")
+        (t/is (nil? @got-o) "the overlay got nothing")))))
 
 (t/deftest test-non-capturing-overlay
   (testing "nonCapturing overlays render without taking focus"
@@ -493,21 +498,56 @@
             "modality re-snaps focus to the overlay")
       (t/is (= ["esc"] @got-o) "the key went to the overlay, not the thief"))))
 
-(t/deftest test-unfocus-target-does-not-stick-against-modality
-  (testing "unfocus {:target} hands input over once; the next key re-snaps"
+(t/deftest test-unfocus-target-sticks-until-focus-or-show
+  (testing "unfocus {:target} keeps input on the target; focus/show reclaim it"
     (let [tui (core/create-tui nil)
-          b (leaf)
+          got-b (atom [])
+          b (capturing-leaf got-b)
           got-o (atom [])
           o (capturing-leaf got-o)
           h (core/tui-show-overlay tui o)]
-      ((:unfocus h) {:target (:comp b)})
-      (t/is (identical? (:comp b) @(:focused-component tui)))
+      ((:unfocus h) {:target b})
+      (t/is (identical? b @(:focused-component tui)))
       (t/is (false? ((:is-focused? h))))
-      (t/is (true? (core/tui-has-overlay? tui)) "overlay stays visible")
+      (t/is (true? (core/tui-has-overlay? tui)) "released overlay stays visible")
       (dispatch! tui "y")
+      (t/is (= ["y"] @got-b) "the explicit target keeps receiving input")
+      (t/is (empty? @got-o) "the released overlay gets nothing")
+      (t/is (identical? b @(:focused-component tui))
+            "modality leaves the released overlay out")
+      ((:focus h))
+      (t/is (identical? o @(:focused-component tui)))
+      (t/is (true? ((:is-focused? h))) "focus clears the release")
+      (dispatch! tui "z")
+      (t/is (= ["z"] @got-o) "the overlay captures again")
+      (t/is (= ["y"] @got-b))
+      ((:unfocus h) {:target b})
+      ((:set-hidden! h) true)
+      ((:set-hidden! h) false)
       (t/is (identical? o @(:focused-component tui))
-            "modality wins over the released target")
-      (t/is (= ["y"] @got-o)))))
+            "showing clears the release"))))
+
+(t/deftest test-unfocus-falls-back-and-supports-target-nil
+  (testing "unfocus falls back to a lower capturing overlay; {:target nil} drops input"
+    (let [tui (core/create-tui nil)
+          got-lower (atom [])
+          lower (capturing-leaf got-lower)
+          got-o (atom [])
+          o (capturing-leaf got-o)]
+      (core/tui-show-overlay tui lower)
+      (let [h (core/tui-show-overlay tui o)]
+        ((:unfocus h))
+        (t/is (identical? lower @(:focused-component tui)))
+        (dispatch! tui "x")
+        (t/is (= ["x"] @got-lower) "the lower overlay receives input")
+        (t/is (empty? @got-o))
+        (core/tui-hide-overlay tui lower)
+        ((:focus h))
+        ((:unfocus h) {:target nil})
+        (t/is (nil? @(:focused-component tui)))
+        (dispatch! tui "y")
+        (t/is (= ["x"] @got-lower) "a released overlay and null target get nothing")
+        (t/is (empty? @got-o))))))
 
 (t/deftest test-hidden-overlay-stops-capturing
   (testing "a hidden overlay neither receives input nor reclaims it;

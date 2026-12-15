@@ -1038,6 +1038,11 @@ for flows that must float *above the transcript*; full-panel selectors and
 dialogs dock in the editor instead (the app's `showSelector` pattern), so
 only extension `ui-custom` overlays float in practice.
 
+The returned `OverlayHandle`'s `:unfocus` releases a focused overlay
+without hiding it: it stays visible but stops capturing input, handing focus
+to `{:target comp}` (or null with `{:target nil}`) or the usual live fallback
+until `:focus` or `:set-hidden! false` clears the release.
+
 `tui-hide-overlay` removes the topmost overlay (pi: `hideOverlay`); with a
 component argument it removes that component's entries wherever they sit
 (identity, not topmost) and returns true when one was removed. Hiding
@@ -1312,14 +1317,17 @@ is the silent failure mode of focus-only routing, so two rules keep it
 recoverable:
 
 1. **Modality is enforced at dispatch.** While a visible capturing overlay
-   exists, `dispatch-input!` snaps focus to its component before delivery —
-   focus stolen by anything else comes straight back, and a hidden or
-   removed overlay never keeps receiving keys. There is no restore state
+   exists (not `:non-capturing` and not released by `:unfocus`),
+   `dispatch-input!` snaps focus to its component before delivery — focus
+   stolen by anything else comes straight back, and a hidden, removed or
+   released overlay never keeps receiving keys. There is no restore state
    machine to drift out of sync.
 2. **Restore resolves from live state.** When an overlay stops capturing
-   (set-hidden! / unfocus / removal), focus goes to the visible overlay
-   below it, else the app-registered **focus home**, else null (keys drop
-   at the dispatch guard). No snapshot of "what was focused before" is
+   (set-hidden! / unfocus / removal), focus goes to the explicit `:target`
+   when given, else the visible capturing overlay below it, else the
+   app-registered **focus home**, else null (keys drop at the dispatch
+   guard). `:unfocus` records the release until `:focus` or showing the
+   overlay again clears it. No snapshot of "what was focused before" is
    kept and no tree walk validates it - both rotted once already. Removal
    specifically is guarded by a watch on the stack atom
    (`::ghost-guard`): a swap! that removes the focused entry always
