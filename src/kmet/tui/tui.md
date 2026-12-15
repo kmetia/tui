@@ -1041,7 +1041,9 @@ only extension `ui-custom` overlays float in practice.
 The returned `OverlayHandle`'s `:unfocus` releases a focused overlay
 without hiding it: it stays visible but stops capturing input, handing focus
 to `{:target comp}` (or null with `{:target nil}`) or the usual live fallback
-until `:focus` or `:set-hidden! false` clears the release.
+until `:focus` or `:set-hidden! false` clears the release. Modality still
+wins while another visible capturing overlay remains: the next key snaps to
+the topmost one instead of keeping the explicit target.
 
 `tui-hide-overlay` removes the topmost overlay (pi: `hideOverlay`); with a
 component argument it removes that component's entries wherever they sit

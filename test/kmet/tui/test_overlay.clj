@@ -549,6 +549,26 @@
         (t/is (= ["x"] @got-lower) "a released overlay and null target get nothing")
         (t/is (empty? @got-o))))))
 
+(t/deftest test-unfocus-target-loses-to-another-capturing-overlay
+  (testing "an explicit unfocus target yields to a remaining capturing overlay"
+    (let [tui (core/create-tui nil)
+          got-base (atom [])
+          base (capturing-leaf got-base)
+          got-a (atom [])
+          a (capturing-leaf got-a)
+          got-b (atom [])
+          b (capturing-leaf got-b)]
+      (core/tui-show-overlay tui a)
+      (let [h-b (core/tui-show-overlay tui b)]
+        ((:unfocus h-b) {:target base})
+        (t/is (identical? base @(:focused-component tui)))
+        (dispatch! tui "k")
+        (t/is (identical? a @(:focused-component tui))
+              "the remaining capturing overlay takes input back")
+        (t/is (= ["k"] @got-a))
+        (t/is (empty? @got-base) "the explicit target does not receive the key")
+        (t/is (empty? @got-b) "the released overlay gets nothing")))))
+
 (t/deftest test-hidden-overlay-stops-capturing
   (testing "a hidden overlay neither receives input nor reclaims it;
            keys fall through to home until shown again"
