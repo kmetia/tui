@@ -1,5 +1,5 @@
 (ns kmet.tui.scripts.lint
-  "Lint src and test in both host reader views. clj-kondo resolves only
+  "Lint src, test, and scripts in both host reader views. clj-kondo resolves only
    standard reader features, so each view projects its :bb/:jolt tokens
    to :clj under target/lint-<view>/; the jolt pass layers the
    .clj-kondo-jolt config on the base .clj-kondo config."
@@ -7,7 +7,7 @@
             [babashka.process :as p]
             [clojure.string :as str]))
 
-(def ^:private roots ["src" "test"])
+(def ^:private roots ["src" "test" "scripts"])
 
 (def ^:private views
   [{:name "bb" :token ":bb" :overlay nil}

@@ -30,7 +30,7 @@
        sort
        vec))
 
-(defn run!
+(defn run-suite!
   "Run the given namespace symbols, or every discovered test namespace.
    Returns 0 on success and 1 on failures/errors."
   [args]

@@ -82,20 +82,6 @@
 
 ;; ─── Scrollbar geometry (pi: getScrollbarGeometry, window-local rows) ─────
 
-(defn- scrollbar-thumb-rows
-  [this]
-  (let [track @(:viewport-height-atom this)
-        content @(:content-height-atom this)]
-    (when (and (pos? track) (pos? content))
-      (let [min-thumb (min 2 track)
-            thumb (max min-thumb (min track (long (Math/round (double (/ (* track track) content))))))
-            max-scroll (max 0 (- content track))
-            max-thumb-top (- track thumb)
-            thumb-offset (if (zero? max-scroll)
-                           0
-                           (long (Math/round (double (* (/ @(:scroll-top-atom this) max-scroll) max-thumb-top)))))]
-        (range thumb-offset (min track (+ thumb-offset thumb)))))))
-
 (defn scrollbar-geometry
   "Viewport-local scrollbar geometry (pi: getScrollbarGeometry): the thumb
    row range within the viewport, the scrollbar column (last column of the
@@ -129,7 +115,7 @@
   [this window]
   (let [width @(:last-width-atom this)
         mode @(:scrollbar-atom this)
-        thumb-rows (set (scrollbar-thumb-rows this))
+        thumb-rows (or (:thumb-rows (scrollbar-geometry this width)) #{})
         cell (@(:scrollbar-style-atom this) " ")]
     (if (= mode :always)
       (mapv (fn [i line] (str line (if (contains? thumb-rows i) cell " ")))
