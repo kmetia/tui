@@ -8,7 +8,7 @@
 (def CJK-END 0x9FFF)
 
 (def cjk-ranges
-  "`cjk?'s ranges as data — the class builder below must agree with it."
+  "CJK / East-Asian-Wide ranges as sorted [start end] data."
   [[CJK-START CJK-END] [0xAC00 0xD7AF] [0xFE30 0xFE4F] [0xFF00 0xFF60]
    [0xFFE0 0xFFE6]])
 
@@ -19,7 +19,7 @@
    eastAsianWidth; get-east-asian-width counts ambiguous as narrow). Unicode
    15.1 emoji-data.txt + EastAsianWidth.txt. Text-presentation forms (✔ ☀ ☑
    ❤ …) are NOT here — they render narrow bare and turn 2-wide only with
-   U+FE0F (see VS16-EMOJI-BASES)."
+   U+FE0F (see vs16-emoji-bases)."
   [[0x231A 0x231B] [0x2329 0x232A] [0x23E9 0x23EC] [0x23F0 0x23F0]
    [0x23F3 0x23F3] [0x25FD 0x25FE] [0x2614 0x2615] [0x2648 0x2653]
    [0x267F 0x267F] [0x2693 0x2693] [0x26A1 0x26A1] [0x26AA 0x26AB]
@@ -41,7 +41,7 @@
    [0x1F947 0x1F9FF] [0x1FA70 0x1FA7C] [0x1FA80 0x1FA88] [0x1FA90 0x1FABD]
    [0x1FABF 0x1FAC5] [0x1FACE 0x1FADB] [0x1FAE0 0x1FAE8] [0x1FAF0 0x1FAF8]])
 
-(def vs16-emoji-bases
+(def ^:private vs16-emoji-bases
   "Text-presentation RGI emoji bases (Emoji=Yes, Emoji_Presentation=No) that
    stay narrow bare (© ™ ✔ ☀ ☑ ❤ …) but render 2-column with U+FE0F (©️ ™️
    ✔️ ☀️ ☑️ ❤️ …, pi: RGI_Emoji qualified forms). Keycap bases (# * 0-9)
@@ -76,11 +76,12 @@
    [0x1F6CB 0x1F6CB] [0x1F6CD 0x1F6CF] [0x1F6E0 0x1F6E5] [0x1F6E9 0x1F6E9]
    [0x1F6F0 0x1F6F0] [0x1F6F3 0x1F6F3]])
 
-(def text-presentation-modifier-bases
-  "Text-presentation Emoji_Modifier_Base codepoints (☝ ⛹ ✌ ✍ 🏋 🏌 🕴 🕵 🖐):
-   a directly following skin-tone modifier is part of the glyph (☝🏽) and the
-   cluster stays 2 columns. Default-presentation bases are all in
-   WIDE-EMOJI-RANGES and get the same result through the PREV-W zeroing."
+(def ^:private text-presentation-modifier-bases
+  "Text-presentation Emoji_Modifier_Base codepoints (U+261D, U+26F9,
+   U+270C, U+270D, U+1F3CB, U+1F3CC, U+1F574, U+1F575, U+1F590): a directly
+   following skin-tone modifier is part of the glyph, so the cluster stays
+   2 columns. Default-presentation bases are in wide-emoji-ranges and
+   consume their skin tone the same way."
   #{0x261D 0x26F9 0x270C 0x270D 0x1F3CB 0x1F3CC 0x1F574 0x1F575 0x1F590})
 
 (def ^:private regional-indicator-start 0x1F1E6)
@@ -230,22 +231,21 @@
          {:end (skip-extenders s end n) :width 2})
 
        :else
-       (let [vs16? (and (vs16-base? cp) (= 0xFE0F next-cp))
+       (let [wide? (wide-emoji? cp)
+             modifier-base? (contains? text-presentation-modifier-bases cp)
+             vs16? (and (vs16-base? cp) (= 0xFE0F next-cp))
              k (if vs16? (skip-vs16 s j n) j)
-             emoji-base? (or (wide-emoji? cp)
-                             (contains? text-presentation-modifier-bases cp)
-                             vs16?)
+             emoji-base? (or wide? modifier-base? vs16?)
              skin? (and emoji-base? (< k n)
                         (skin-tone? (code-point-at s k)))
              k (if skin? (next-index s k n) k)
              width (cond
                      vs16? 2
-                     (wide-emoji? cp) 2
-                     (and skin?
-                          (contains? text-presentation-modifier-bases cp)) 2
+                     wide? 2
+                     (and skin? modifier-base?) 2
                      (and (skin-tone? cp) (>= prev-w 2)) 0
                      :else (char-width cp))
-             zwj-capable? (or (wide-emoji? cp) vs16?)
+             zwj-capable? (or wide? vs16?)
              k (loop [k k]
                  (if (and zwj-capable? (< k n)
                           (= zwj-cp (code-point-at s k)))

@@ -9,7 +9,7 @@
 ;; Unicode cluster rules live in kmet.tui.unicode; this namespace adapts
 ;; them to string segments for cursor movement.
 
-(defn- grapheme-segments-impl
+(defn grapheme-segments
   "Return a vector of {:text str :start idx} for each grapheme cluster in s."
   [s]
   (let [n (count s)]
@@ -24,7 +24,7 @@
   [s pos]
   (if (<= pos 0)
     0
-    (let [segments (grapheme-segments-impl (subs s 0 pos))]
+    (let [segments (grapheme-segments (subs s 0 pos))]
       (:start (last segments)))))
 
 (defn grapheme-right
@@ -33,7 +33,7 @@
   (let [n (count s)]
     (if (>= pos n)
       n
-      (let [segments (grapheme-segments-impl (subs s pos))
+      (let [segments (grapheme-segments (subs s pos))
             first-seg (first segments)]
         (if first-seg
           (+ pos (count (:text first-seg)))
@@ -44,7 +44,7 @@
   [s pos]
   (if (>= pos (count s))
     ""
-    (let [segments (grapheme-segments-impl (subs s pos))
+    (let [segments (grapheme-segments (subs s pos))
           first-seg (first segments)]
       (if first-seg
         (:text first-seg)
@@ -55,14 +55,10 @@
   [s pos]
   (if (>= pos (count s))
     " "
-    (let [segments (grapheme-segments-impl (subs s pos))
+    (let [segments (grapheme-segments (subs s pos))
           first-seg (first segments)]
       (:text first-seg " "))))
 
-(defn grapheme-segments
-  "Return a vector of {:text str :start idx} for each grapheme cluster in s."
-  [s]
-  (grapheme-segments-impl s))
 ;; ─── Paste marker helpers ──────────────────────────────────────────────────
 ;; Paste markers ([paste #N ...]) are stored in the editor's paste store and
 ;; replaced with a short marker. These helpers treat a marker as a single

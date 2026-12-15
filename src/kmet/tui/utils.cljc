@@ -251,18 +251,13 @@
       (+ base (- (count (str/replace s bmp-wide-re "xx")) (count s)))
       base)))
 
-(defn- grapheme-width-and-next
-  [s i n prev-w]
-  (let [{:keys [width end]} (unicode/grapheme-step s i n prev-w)]
-    [width end]))
-
 (defn- grapheme-width-plain
   "Grapheme-aware width of an ANSI-free string, walked one code point at a
    time. Only for strings that actually contain a walker code point."
   [s]
   (loop [i 0, n (count s), total 0, prev-w 0]
     (if (>= i n) total
-        (let [[w next-i] (grapheme-width-and-next s i n prev-w)]
+        (let [{w :width next-i :end} (unicode/grapheme-step s i n prev-w)]
           (recur next-i n (+ total w) w)))))
 
 (defn- visible-width-plain
@@ -810,7 +805,7 @@
                   run (subs line i text-end)
                   next-prev-w (loop [j 0, prev-w prev-w]
                                 (if (and (< j (count run)) (not @stop?))
-                                  (let [[w next-i] (grapheme-width-and-next run j (count run) prev-w)
+                                  (let [{w :width next-i :end} (unicode/grapheme-step run j (count run) prev-w)
                                         col @current-col]
                                     (when (and (>= col start-col) (< col end-col)
                                                (or (not strict?) (<= (+ col w) end-col)))
@@ -952,7 +947,7 @@
         (if-let [[_ clen] (ansi-code-at line i)]
           (recur (+ i clen) current-col prev-w
                  (apply-sgr-code state (subs line i (+ i clen))))
-          (let [[w next-i] (grapheme-width-and-next line i n prev-w)]
+          (let [{w :width next-i :end} (unicode/grapheme-step line i n prev-w)]
             (if (>= current-col col)
               (active-sgr-codes state)
               (recur next-i (+ current-col w) w state))))))))
