@@ -13,7 +13,8 @@
             [kmet.tui.keys :as keys]
             [kmet.tui.keybindings :as kb]
             [kmet.tui.utils :as u]
-            [kmet.hikap.component :refer [track! track-deps schedule-frame!]]
+            [kmet.reakt.core :as r]
+            [kmet.hikap.component :refer [track! schedule-frame!]]
             [kmet.tui.macros :refer [defcomponent]]
             [kmet.tui.components.input :as input]
             [kmet.tui.components.list :as list]))
@@ -157,10 +158,12 @@
               selected (list/clamp-selected @selected-idx-atom n)
               lines (volatile! [])]
         ;; pi: the search input renders at the top, followed by a blank line.
-        ;; Its focused?/value atoms affect the baked lines — declare them so
-        ;; focus changes and typing invalidate this cache (track-deps).
+        ;; Its focused?/value/cursor atoms affect the baked lines — read them
+        ;; explicitly so focus changes and typing invalidate this cache.
           (when (and search? search-input)
-            (track-deps @(:focused? search-input) @(:value-atom search-input))
+            (r/tracked-deref (:focused? search-input))
+            (r/tracked-deref (:value-atom search-input))
+            (r/tracked-deref (:cursor-atom search-input))
             (vswap! lines into (protocols/render search-input width))
             (vswap! lines conj ""))
           (cond

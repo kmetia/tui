@@ -587,6 +587,11 @@ render uses `track!`; write an `invalidate` method only for extra side
 effects (delegating to children, requesting a frame). Components using
 `track!` must declare a `:cache-atom` field.
 
+- **Helper reads are not lexically tracked.** A plain `@atom` inside a
+  helper fn called by a `track!` body is invisible to the rewrite; use
+  `kmet.reakt.core/tracked-deref` at the helper's read site (safe outside a
+  tracking scope) or pass the value in. Use `track-deps` only for
+  dependency declarations whose value the body never reads.
 - **Do NOT use track!** for transparent parents (Container, Box, VStack,
   HStack, ScrollView, ChatHistory — children change independently and the
   parent can't track that), time-animated output (spinners, status flashes —

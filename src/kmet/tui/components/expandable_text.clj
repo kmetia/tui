@@ -5,7 +5,8 @@
    fns and regenerate pre-baked colors; set-expanded! switches the variant."
   (:require [kmet.tui.protocols :as protocols]
             [kmet.tui.components.text :as text]
-            [kmet.hikap.component :refer [track! track-deps]]
+            [kmet.reakt.core :as r]
+            [kmet.hikap.component :refer [track!]]
             [kmet.tui.macros :refer [defcomponent]]))
 
 (defcomponent ExpandableText [collapsed-fn expanded-fn expanded?-atom text-comp cache-atom]
@@ -13,8 +14,9 @@
     (track! this width
       (let [tc @text-comp]
         ;; The inner Text's text atom changes on set-expanded!/rebuild! —
-        ;; track it so the cache invalidates on content switches.
-        (track-deps @(:text-atom tc))
+        ;; read it explicitly (helper/protocol calls are not lexically
+        ;; rewritten) so this cache invalidates on content switches.
+        (r/tracked-deref (:text-atom tc))
         (protocols/render tc width))))
   (invalidate [_this]
     (protocols/invalidate @text-comp))

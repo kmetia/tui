@@ -38,6 +38,15 @@
     (et/expandable-text-rebuild! c)
     (t/is (some #(.contains % "c:z") (render-plain c 40)))))
 
+(t/deftest test-set-expanded-invalidates-the-wrapper-cache
+  (let [c (et/make-expandable-text (fn [] "collapsed") (fn [] "expanded"))
+        before (core/render c 40)]
+    (t/is (identical? before (core/render c 40)))
+    (et/expandable-text-set-expanded! c true)
+    (let [after (core/render c 40)]
+      (t/is (not (identical? before after)))
+      (t/is (some #(.contains % "expanded") (render-plain c 40))))))
+
 (t/deftest test-set-expanded-uses-current-fn-output
   (let [c (et/make-expandable-text (fn [] "one") (fn [] "two"))]
     (core/render c 40)

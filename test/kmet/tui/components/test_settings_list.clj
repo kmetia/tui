@@ -4,6 +4,7 @@
             [kmet.tui.core :as core]
             [kmet.tui.keybindings :as kb]
             [kmet.tui.protocols :as protocols]
+            [kmet.tui.components.input :as input]
             [kmet.tui.components.settings-list :as sl]))
 
 ;; Raw key sequences
@@ -139,6 +140,24 @@
     (core/handle-input s "f")
     (core/handle-input s K-BS)
     (t/is (= "" @(:filter-atom s)))))
+
+(t/deftest test-settings-list-search-input-atoms-invalidate-cache
+  (let [s (sl/make-settings-list sample-items :enable-search true)
+        si @(:search-input-atom s)
+        before (vec (core/render s 50))]
+    (t/is (identical? before (core/render s 50)))
+    (input/input-set-value! si "font")
+    (let [after-value (vec (core/render s 50))]
+      (t/is (not= before after-value)
+            "value-atom change invalidates the parent cache")
+      (t/is (some #(str/includes? % "font") after-value))
+      (protocols/handle-input si K-LEFT)
+      (t/is (not= after-value (vec (core/render s 50)))
+            "cursor-atom change invalidates the parent cache")
+      (let [before-focus (vec (core/render s 50))]
+        (protocols/set-focused! si true)
+        (t/is (not= before-focus (vec (core/render s 50)))
+              "focused? change invalidates the parent cache")))))
 
 (t/deftest test-settings-list-filter-renders-search-line
   ;; pi: search-enabled settings lists render a "> " input line up top
