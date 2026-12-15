@@ -21,6 +21,8 @@
    "\u0023\ufe0f\u20e3"
    "x\ud800\udc00y"
    "a\u200bb"
+   "a\u200db"
+   "a\ufe0fb"
    "a\u2060b"
    "tab\tthen \u4e2d"
    "\ud83d\udc68\ud83c\udffd\u200d\ud83e\udd1d\u200d\ud83d\udc68\ud83c\udffc"])
@@ -60,7 +62,9 @@
                         ["\ud83c\uddef\ud83c\uddf5" 1]
                         ["\u2764\ufe0f\u200d\ud83d\udd25" 1]
                         ["\u0023\ufe0f\u20e3" 1]
-                        ["a\u0301b" 2]]]
+                        ["a\u0301b" 2]
+                        ["a\u200db" 2]
+                        ["a\ufe0fb" 2]]]
     (t/is (= clusters (count (edit/grapheme-segments s)))
           (str "cluster count for " (pr-str s))))
   (let [s "\ud83d\udc69\u200d\ud83d\udcbb"]
