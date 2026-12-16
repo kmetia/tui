@@ -186,6 +186,9 @@
   (doseq [e @(:entries-atom stack)] (protocols/invalidate (entry-component e))))
 
 (defn dispose-children!
-  "Dispose every child (a stack's IComponent dispose)."
+  "Dispose every child and clear the stack's entry list (a stack's IComponent
+   dispose)."
   [stack]
-  (doseq [e @(:entries-atom stack)] (protocols/dispose (entry-component e))))
+  (let [entries (vec @(:entries-atom stack))]
+    (doseq [e entries] (protocols/dispose (entry-component e)))
+    (reset! (:entries-atom stack) [])))

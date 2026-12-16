@@ -622,6 +622,8 @@ shared rules) are documented in the hikap package README. App/TUI guidance:
 shared pure aliases such as `kmet.ui.tui.subs/theme-sub` and
 `image-settings-sub` are plain atoms rather than compute reactions; create
 per-instance computes under `with-let` and shared ones at top level.
+Creating a compute directly in a render body throws (`compute` refuses it)
+because it would leak a reaction and cleanup per pass.
 
 ## 4. State handling — global / local / props
 
@@ -681,7 +683,14 @@ package README. TUI lifecycle specifics:
   `finally`; `teardown-mode!` runs abort signals → extension surfaces
   (`ui-reset!`) → the mode tree (pending bash, overlays, dock, TUI children)
   → global runtime sinks → the theme watcher → the reaction queue, each step
-  exception-isolated and idempotent. Root clearing is required because
+  exception-isolated and idempotent. Teardown also clears session-scoped TUI
+  registrations (input/color listeners, focus home, focused component, overlay
+  entries) after disposing the tree, so a retained TUI record cannot root the
+  stopped mode. `tui-stop` clears those registrations and cancels input-flush
+  timers; the
+  process-exit hook is removed once the render loop restores the terminal
+  (and re-registered by `tui-resume!`), so suspend/resume neither accumulates
+  hooks nor pins a stopped TUI. Root clearing is required because
   disposal alone cannot release process-global slots, and tree disposal runs
   `with-let` cleanups — ordinary app cleanups happen here; the weak backstop
   is not the mode-exit answer. Teardown aborts best-effort: it does not
@@ -697,7 +706,13 @@ package README. TUI lifecycle specifics:
 - Hand-rolled implementors (reify/defrecord outside `defcomponent`) MUST
   include `dispose` — there is no universal default under SCI.
 - `defcomponent` prepends track-watch teardown to every dispose: watches must
-  never outlive the component ("zombie watchers").
+  never outlive the component ("zombie watchers"). Container disposals
+  (Container, Box, stacks, ScrollView) also clear their child slots and
+  render memos after disposing children, so a still-referenced disposed
+  container retains no subtree or rendered-line cache.
+- Editor/Input undo snapshots are capped at 1000 entries (pi:
+  `UNDO_STACK_LIMIT`); the oldest snapshots are dropped past the cap, so
+  submitted prompts and paste content do not accumulate for the session.
 - Temporary components rendered only to obtain lines must also be disposed,
   via `kmet.tui.core/render-and-dispose` (`try`/`finally` around the render is
   the manual form). The `track!` registry is weak, so an abandoned
@@ -950,7 +965,10 @@ that renders — and may touch widgets and component state directly:
 - **Not for**: I/O timeouts (the input pipeline's sequence/negotiation
   flushes, OSC-11 query deadlines) and background pollers (the theme-file
   watcher). Those must work with no loop running, and must not be throttled
-  to the loop's cadence.
+  to the loop's cadence. The theme watcher exits on its own when the active
+  theme changes or its file stays absent for three consecutive polls
+  (tolerating an atomic save), and every theme switch/init stops any previous
+  watcher.
 
 ---
 
@@ -1434,7 +1452,8 @@ climbing while `constructs` stays flat is a healthy pass — bodies
 re-derived to equal trees, which is what makes large uncached bodies
 affordable; `computes` climbing frame over frame means a
 compute created bare inside a render body instead of under `with-let`
-(§3.3); `applies` (the apply-path count, §2.3) climbing every frame on a
+(§3.3; `compute` now rejects that creation loudly); `applies` (the
+apply-path count, §2.3) climbing every frame on a
 stateful tag whose props never settle means fresh fn literals in its props
 — the tag is patching rather than reusing.
 
@@ -1972,6 +1991,6 @@ platform specifics live in the backends' docstrings and comments):
 - The Jolt backends use stdin/stdout directly (pi does the same); JLine
   opens the system terminal, so a redirected stdout would still reach
   `/dev/tty` there.
-- One shutdown hook per suspend/resume cycle; each is a no-op once its
-  terminal has stopped (bounded by user actions).
+- Each native terminal backend removes its own shutdown hook on `stop!`, so
+  suspend/resume cycles do not accumulate hooks.
 - Windows holds the console on the UTF-8 code page while running (§1).

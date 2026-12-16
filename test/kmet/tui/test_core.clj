@@ -363,6 +363,63 @@
       (core/tui-stop tui)
       (t/is (= 1 (count @calls)) "a second stop does not rerun hooks"))))
 
+(t/deftest test-tui-stop-clears-session-listeners-and-focus-home
+  (let [tui (core/create-tui nil)]
+    (core/tui-add-input-listener tui (fn [_] nil))
+    (core/tui-on-terminal-color-scheme-change tui (fn [_] nil))
+    (core/tui-set-focus-home! tui (fn [] nil))
+    (reset! (:focused-component tui) ::stub)
+    (core/tui-stop tui)
+    (t/is (empty? @(:input-listeners tui)))
+    (t/is (empty? @(:color-scheme-listeners tui)))
+    (t/is (nil? @(:focus-home tui)))
+    (t/is (nil? @(:focused-component tui)))))
+
+(t/deftest test-start-stop-removes-exit-hook-after-restore
+  (let [registered (atom 0)
+        removed (atom 0)
+        started (atom false)
+        stops (atom 0)
+        terminal (reify term/ITerminal
+                   (start! [this _ _] (reset! started true) this)
+                   (stop! [_] (swap! stops inc))
+                   (started? [_] @started)
+                   (write-output [_ _] nil)
+                   (read-input [_ _] (Thread/sleep 5) -1)
+                   (columns [_] 80)
+                   (rows [_] 24)
+                   (set-progress! [_ _] nil))
+        tui (core/create-tui terminal)]
+    (with-redefs [hooks/on-process-exit!
+                  (fn [_] (swap! registered inc) #(swap! removed inc))]
+      (let [running (future (core/tui-start tui))]
+        (loop [n 100]
+          (when (and (pos? n) (not @started))
+            (Thread/sleep 5)
+            (recur (dec n))))
+        (t/is @started "render loop started the terminal")
+        (core/tui-stop tui)
+        (t/is (not= ::timeout (deref running 3000 ::timeout))
+              "tui-start returned after stop")
+        (t/is (= 1 @registered) "one exit hook registered")
+        (t/is (= 1 @removed) "hook removed after the terminal restored")
+        (t/is (pos? @stops) "terminal restored")))))
+
+(t/deftest test-exit-hook-removed-after-restore-and-renewed-on-resume
+  (let [tui (core/create-tui nil)
+        registered (atom 0)
+        removed (atom 0)]
+    (with-redefs [hooks/on-process-exit!
+                  (fn [_] (swap! registered inc) #(swap! removed inc))]
+      ((var core/ensure-exit-hook!) tui)
+      ((var core/ensure-exit-hook!) tui)
+      (t/is (= 1 @registered) "one hook per running terminal")
+      ((var core/unregister-exit-hook!) tui)
+      (t/is (= 1 @removed) "restore removes the hook")
+      ((var core/ensure-exit-hook!) tui)
+      (t/is (= 2 @registered) "resume re-registers it")
+      ((var core/unregister-exit-hook!) tui))))
+
 (defn- restore-terminal
   "ITerminal stub recording written output and stop! calls for
    the process-exit restore."
@@ -379,6 +436,12 @@
                  (rows [_] 24)
                  (set-progress! [_ _] nil))
      :writes writes :stops stops}))
+
+(t/deftest on-process-exit-returns-idempotent-remover
+  (let [remove! (hooks/on-process-exit! (fn [] nil))]
+    (t/is (fn? remove!))
+    (t/is (nil? (remove!)))
+    (t/is (nil? (remove!)) "removal is idempotent")))
 
 (t/deftest test-restore-on-exit-runs-once
   (testing "the process-exit hook writes the TUI-owned mode resets

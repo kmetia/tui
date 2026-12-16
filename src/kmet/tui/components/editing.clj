@@ -9,6 +9,20 @@
 ;; Unicode cluster rules live in kmet.tui.unicode; this namespace adapts
 ;; them to string segments for cursor movement.
 
+(def undo-stack-limit
+  "Most undo snapshots retained per editor/input stack (pi: UNDO_STACK_LIMIT)."
+  1000)
+
+(defn push-undo-snapshot
+  "Push VALUE onto the vector in STACK-ATOM, dropping the oldest snapshot
+   past UNDO-STACK-LIMIT."
+  [stack-atom value]
+  (swap! stack-atom
+         (fn [stack]
+           (if (>= (count stack) undo-stack-limit)
+             (conj (subvec (vec stack) 1) value)
+             (conj stack value)))))
+
 (defn grapheme-segments
   "Return a vector of {:text str :start idx} for each grapheme cluster in s."
   [s]

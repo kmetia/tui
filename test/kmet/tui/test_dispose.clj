@@ -68,6 +68,43 @@
     (protocols/dispose vs)
     (t/is (= [:probe] @flag))))
 
+(t/deftest dispose-clears-children-and-memos
+  (let [flag (atom [])
+        child (map->DisposalProbe {:kind nil :flag-atom flag})
+        b (box/make-box 0 0 nil)]
+    (box/box-add-child b child)
+    (reset! (:lines-cache b) {:key :stale})
+    (protocols/dispose b)
+    (t/is (empty? @(:children b)) "box children cleared")
+    (t/is (nil? @(:lines-cache b)) "box memo cleared")
+    (protocols/dispose b)
+    (t/is (= [:probe] @flag) "box dispose is idempotent after clearing"))
+  (let [flag (atom [])
+        child (map->DisposalProbe {:kind nil :flag-atom flag})
+        c (container/make-container [child])]
+    (reset! (:lines-cache c) {:key :stale})
+    (protocols/dispose c)
+    (t/is (empty? @(:children c)) "container children cleared")
+    (t/is (nil? @(:lines-cache c)) "container memo cleared")
+    (protocols/dispose c)
+    (t/is (= [:probe] @flag) "container dispose is idempotent after clearing"))
+  (let [flag (atom [])
+        child (map->DisposalProbe {:kind nil :flag-atom flag})
+        vs (v-stack/make-v-stack [child])]
+    (protocols/dispose vs)
+    (t/is (empty? @(:entries-atom vs)) "stack entries cleared")
+    (protocols/dispose vs)
+    (t/is (= [:probe] @flag) "stack dispose is idempotent after clearing"))
+  (let [flag (atom [])
+        child (map->DisposalProbe {:kind nil :flag-atom flag})
+        sv (scroll-view/make-scroll-view child)]
+    (reset! (:request-render-fn-atom sv) (fn [] nil))
+    (protocols/dispose sv)
+    (t/is (nil? @(:child-atom sv)) "scroll-view child cleared")
+    (t/is (nil? @(:request-render-fn-atom sv)) "scroll-view callback cleared")
+    (protocols/dispose sv)
+    (t/is (= [:probe] @flag) "scroll-view dispose is idempotent after clearing")))
+
 (t/deftest tui-disposes-removed-and-cleared-children
   (let [tui (core/create-tui nil)
         flag (atom [])

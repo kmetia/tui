@@ -83,6 +83,30 @@
   (swap! registry assoc :entries {})
   nil)
 
+(defn- claim-due!
+  "Atomically remove or reschedule timer ID when it is still due at NOW;
+   return its entry, or nil when a sibling canceled it after the due snapshot."
+  [id now]
+  (let [[old _] (swap-vals!
+                 registry
+                 (fn [reg]
+                   (let [e (get-in reg [:entries id])]
+                     (if (and e (<= (:due e) now))
+                       (if-let [period (:every e)]
+                         (assoc-in reg [:entries id :due] (+ now period))
+                         (update reg :entries dissoc id))
+                       reg))))
+        e (get-in old [:entries id])]
+    (when (and e (<= (:due e) now))
+      e)))
+
+(defn- fire-timer! [e]
+  (try
+    ((:f e))
+    (catch Throwable t
+      (binding [*out* *err*]
+        (println "kmet.tui.timers: timer thunk error:" (ex-message t))))))
+
 (defn pump!
   "Fire every timer that is due, on the CALLING thread (the loop thread).
    Returns true when anything fired — informational; a thunk wanting a
@@ -90,20 +114,16 @@
    without cancelling its repeating timer."
   []
   (let [now (now-ms)
-        due (filter (fn [[_ e]] (<= (:due e) now)) (:entries @registry))]
-    (doseq [[id e] due]
-      ;; reschedule/remove BEFORE running the thunk: a thunk that cancels
-      ;; itself (or re-arms a new timer under the same site) must not be
-      ;; resurrected by a later write here
-      (if-let [period (:every e)]
-        (swap! registry assoc-in [:entries id :due] (+ now period))
-        (swap! registry update :entries dissoc id))
-      (try
-        ((:f e))
-        (catch Throwable t
-          (binding [*out* *err*]
-            (println "kmet.tui.timers: timer thunk error:" (ex-message t))))))
-    (boolean (seq due))))
+        ids (mapv first (filter (fn [[_ e]] (<= (:due e) now))
+                                (:entries @registry)))]
+    (loop [ids (seq ids)
+           fired? false]
+      (if-let [id (first ids)]
+        (if-let [e (claim-due! id now)]
+          (do (fire-timer! e)
+              (recur (next ids) true))
+          (recur (next ids) fired?))
+        fired?))))
 
 (defn next-due-ms
   "Milliseconds until the earliest armed timer is due, 0 when one is due

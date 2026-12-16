@@ -51,7 +51,10 @@
     (reset! (:lines-cache this) nil)
     (doseq [c @children] (protocols/invalidate c)))
   (dispose [_this]
-    (doseq [c @children] (protocols/dispose c))))
+    (let [cs (vec @children)]
+      (doseq [c cs] (protocols/dispose c))
+      (reset! children [])
+      (reset! lines-cache nil))))
 
 ;; ─── Constructors & helpers ─────────────────────────────────────────────────
 

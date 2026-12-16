@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [kmet.tui.core :as core]
             [kmet.tui.keybindings :as kb]
+            [kmet.tui.components.editing :as editing]
             [kmet.tui.components.input :as input]))
 
 ;; ─── Construction ───────────────────────────────────────────────────────────
@@ -148,6 +149,14 @@
     (t/is (= "hello" (input/input-get-value inp)))
     (core/handle-input inp (str (char 31)))  ;; ctrl+-
     (t/is (= "hello world" (input/input-get-value inp)))))
+
+(t/deftest test-input-undo-stack-bounded
+  (let [inp (input/make-input)]
+    (dotimes [i 1200]
+      (input/input-set-value! inp (str "v" i)))
+    (let [stack @(:stack (:undo-stack inp))]
+      (t/is (= editing/undo-stack-limit (count stack)))
+      (t/is (= "v199" (:value (first stack))) "oldest snapshots dropped"))))
 
 ;; ─── Yank ─────────────────────────────────────────────────────────────────
 

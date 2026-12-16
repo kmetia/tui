@@ -34,10 +34,23 @@
 (defn on-process-exit!
   "Register F to run on process exit. The hook never throws, and a host
    without shutdown hooks (or a JVM already shutting down) is a silent
-   no-op: a failed registration must not fail startup. Returns nil."
+   no-op: a failed registration must not fail startup. Returns a zero-arg
+   removal fn (idempotent, never throws), or nil when registration failed."
   [f]
   (try
-    (.addShutdownHook (Runtime/getRuntime)
-                      (Thread. (fn [] (try (f) (catch Throwable _ nil)))))
-    (catch Throwable _ nil))
+    (let [hook (Thread. (fn [] (try (f) (catch Throwable _ nil))))]
+      (.addShutdownHook (Runtime/getRuntime) hook)
+      (fn []
+        (try (.removeShutdownHook (Runtime/getRuntime) hook)
+             (catch Throwable _ nil))
+        nil))
+    (catch Throwable _ nil)))
+
+(defn remove-process-exit-hook!
+  "Invoke and clear the remover stored in HOOK-ATOM by on-process-exit!.
+   Idempotent; nil-safe."
+  [hook-atom]
+  (when-some [remove! (some-> hook-atom deref)]
+    (reset! hook-atom nil)
+    (remove!))
   nil)

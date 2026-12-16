@@ -1038,6 +1038,8 @@
 (defonce ^:private custom-themes-dir (atom nil))
 (defonce ^:private theme-watcher (atom nil))
 (defonce ^:private theme-watch-mtime (atom nil))
+(def ^:private theme-watch-poll-ms 1000)
+(def ^:private theme-watch-missing-polls 3)
 
 (defn set-custom-themes-dir!
   "Set the custom themes directory (the agent-dir themes auto root) used
@@ -1058,7 +1060,10 @@
    (pi: startThemeWatcher — a polling equivalent: babashka.fs has no watcher,
    and java.nio is out per AGENTS.md). Keeps the last good theme on parse
    errors and notifies the change callback after reload. No-op when DIR is
-   nil or the theme file doesn't exist."
+   nil or the theme file doesn't exist. The loop exits on its own when the
+   active theme changes or the file stays absent for three consecutive
+   polls (so an atomic save can briefly remove it); stop-theme-watcher!
+   cancels it eagerly."
   [dir]
   (stop-theme-watcher!)
   (let [name @current-theme-name]
@@ -1066,24 +1071,32 @@
       (let [f (io/file dir (str name ".edn"))]
         (when (fs/exists? f)
           (reset! theme-watch-mtime (fs/last-modified-time f))
-          (reset! theme-watcher
-                  (future
-                    (try
-                      (loop []
-                        (Thread/sleep 1000)
-                        (when (and (= name @current-theme-name)
-                                   (fs/exists? f))
-                          (let [m (fs/last-modified-time f)]
-                            (when (not= m @theme-watch-mtime)
-                              (reset! theme-watch-mtime m)
-                              (try
-                                (let [t (load-theme-from-path (str f))]
-                                  (register-theme! t)
-                                  (reset! theme-atom t)
-                                  (notify-theme-change!))
-                                (catch Exception _ "keep the last good theme")))))
-                        (recur))
-                      (catch InterruptedException _)))))))))
+          (let [self (promise)
+                fut (future
+                      (try
+                        (loop [missing 0]
+                          (Thread/sleep theme-watch-poll-ms)
+                          (when (= name @current-theme-name)
+                            (if (fs/exists? f)
+                              (do
+                                (let [m (fs/last-modified-time f)]
+                                  (when (not= m @theme-watch-mtime)
+                                    (reset! theme-watch-mtime m)
+                                    (try
+                                      (let [t (load-theme-from-path (str f))]
+                                        (register-theme! t)
+                                        (reset! theme-atom t)
+                                        (notify-theme-change!))
+                                      (catch Exception _ "keep the last good theme"))))
+                                (recur 0))
+                              (when (< (inc missing) theme-watch-missing-polls)
+                                (recur (inc missing))))))
+                        (catch InterruptedException _)
+                        (finally
+                          (when (identical? @self @theme-watcher)
+                            (reset! theme-watcher nil)))))]
+            (reset! theme-watcher fut)
+            (deliver self fut)))))))
 
 ;; ═══════════════════════════════════════════════════════════════════════════
 ;; Terminal theme detection (pi: theme.ts detection section)
@@ -1108,19 +1121,23 @@
 (defn init-theme!
   "Set the current theme to NAME (default: environment detection), falling
    back to dark when unknown (pi: initTheme). ENABLE-WATCHER? starts the
-   custom-theme file watcher."
+   custom-theme file watcher; otherwise any previous watcher is stopped."
   ([name] (init-theme! name false))
   ([name enable-watcher?]
    (let [name (or name (get-default-theme))]
+     (stop-theme-watcher!)
      (reset! current-theme-name name)
      (reset! theme-atom (get-theme name))
      (when enable-watcher? (start-theme-watcher! (get-custom-themes-dir))))))
 
 (defn set-theme!
   "Switch the current theme to NAME, falling back to dark on failure (pi:
-   setTheme). Returns {:success bool :error msg?}."
+   setTheme). Returns {:success bool :error msg?}. ENABLE-WATCHER? starts the
+   custom-theme watcher for the selected theme; otherwise any previous
+   watcher is stopped."
   ([name] (set-theme! name false))
   ([name enable-watcher?]
+   (stop-theme-watcher!)
    (let [t (get @themes (str name))]
      (if (nil? t)
        (do (reset! current-theme-name "dark")

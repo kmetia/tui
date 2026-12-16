@@ -15,6 +15,7 @@
    at call time. The bounded-read buffer, the env size fallback and the
    pending-queue helper live in kmet.tui.terminal."
   (:require [clojure.string :as str]
+            [kmet.tui.hooks :as hooks]
             [kmet.tui.terminal-escape :as lib]
             [kmet.tui.terminal :as term]
             [jolt.ffi :as ffi]))
@@ -217,10 +218,13 @@
 ;; ─── Backend ───────────────────────────────────────────────────────────
 
 (defrecord NativeTerminal [in-fd out-fd running-ref restore-ref pending carry
-                           progress-interval-atom]
+                           progress-interval-atom shutdown-hook]
   term/ITerminal
   (start! [this _ _] (enable-raw! this))
-  (stop! [this] (shutdown! this))
+  (stop! [this]
+    (let [restored (shutdown! this)]
+      (hooks/remove-process-exit-hook! (:shutdown-hook this))
+      restored))
   (started? [this] (boolean @(:running-ref this)))
   (write-output [this s]
     (write-string! (:out-fd this) s)
@@ -245,12 +249,11 @@
                                    :restore-ref (atom nil)
                                    :pending (atom [])
                                    :carry (atom [])
-                                   :progress-interval-atom (atom nil)})]
+                                   :progress-interval-atom (atom nil)
+                                   :shutdown-hook (atom nil)})]
     ;; Classic failure mode: a crash in raw mode leaves the user's shell
-    ;; echo-less. The hook restores on process exit; stop! is the normal
-    ;; path and makes the hook a no-op (claim-restore! is atomic).
-    (try
-      (.addShutdownHook (Runtime/getRuntime)
-                        (Thread. (fn [] (try (shutdown! term) (catch Throwable _ nil)))))
-      (catch Throwable _ nil))
+    ;; echo-less. The hook restores on process exit; stop! removes it after
+    ;; restoring so suspend/resume does not accumulate hooks (claim-restore!
+    ;; is atomic).
+    (reset! (:shutdown-hook term) (hooks/on-process-exit! #(shutdown! term)))
     term))

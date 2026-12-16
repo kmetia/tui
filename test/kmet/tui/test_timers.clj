@@ -99,6 +99,20 @@
       (t/is (= 1 @frames) "schedule-frame! was wired to the hook from a thunk")
       (finally (component/unregister-frame-hook! ::test-hook)))))
 
+(t/deftest a-due-thunk-cancelling-a-sibling-timer-wins
+  (let [fired (atom [])
+        sibling (atom nil)]
+    (with-redefs [timers/now-ms (constantly 1000)]
+      (timers/after! 0 (fn []
+                         (timers/cancel! @sibling)
+                         (swap! fired conj :a)))
+      (reset! sibling (timers/every! 1 #(swap! fired conj :b))))
+    (with-redefs [timers/now-ms (constantly 1001)]
+      (timers/pump!)
+      (t/is (= [:a] @fired) "the canceled sibling did not fire")
+      (t/is (empty? (timers/scheduled))
+            "the canceled sibling was not resurrected"))))
+
 (t/deftest next-due-ms-tracks-the-earliest-armed-timer
   ;; the render loop caps its idle park by this, so a parked loop fires
   ;; timers on time (kmet.tui.core/idle-park-ms)

@@ -22,7 +22,7 @@
   (map->UndoStack {:stack (atom [])}))
 
 (defn- undo-push [us value]
-  (swap! (:stack us) conj value))
+  (edit/push-undo-snapshot (:stack us) value))
 
 (defn- undo-pop [us]
   (let [s @(:stack us)]

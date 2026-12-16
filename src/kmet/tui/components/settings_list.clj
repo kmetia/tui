@@ -280,7 +280,11 @@
 
   (dispose [this]
     (when-some [sub (deref (:submenu-atom this))]
-      (protocols/dispose sub))))
+      (reset! (:submenu-atom this) nil)
+      (protocols/dispose sub))
+    (when-some [si (deref (:search-input-atom this))]
+      (reset! (:search-input-atom this) nil)
+      (protocols/dispose si))))
 
 ;; ─── Construction ──────────────────────────────────────────────────────────
 

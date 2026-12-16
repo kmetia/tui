@@ -201,7 +201,7 @@
      :paste-counter @(:paste-counter editor)}))
 
 (defn- undo-push [stack-atom snapshot]
-  (swap! stack-atom conj snapshot))
+  (edit/push-undo-snapshot stack-atom snapshot))
 
 (defn- undo-pop [stack-atom]
   (let [s @stack-atom]
@@ -362,6 +362,7 @@
 ;; joined chars keeps re-pattern (with its escaping pass) off the
 ;; per-keystroke path.
 (defonce ^:private trigger-spec-cache (atom {}))
+(def ^:private trigger-spec-cache-limit 32)
 
 (defn- trigger-spec
   "Compiled trigger info for EDITOR: {:pattern re :chars #{…}}, rebuilt only
@@ -376,7 +377,13 @@
                            (clojure.string/join ""))
               spec {:pattern (re-pattern (str "(?:^|[\\s])[" escaped "][^\\s]*$"))
                     :chars (set chars)}]
-          (swap! trigger-spec-cache assoc k spec)
+          (swap! trigger-spec-cache
+                 (fn [cache]
+                   (let [cache (if (and (not (contains? cache k))
+                                        (>= (count cache) trigger-spec-cache-limit))
+                                 (dissoc cache (first (keys cache)))
+                                 cache)]
+                     (assoc cache k spec))))
           spec))))
 
 (defn- trigger-pattern

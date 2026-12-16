@@ -124,12 +124,13 @@
                 debug-redraw? tui-debug?
                 input-generation incomplete-flush-timer
                 paste-burst kitty-printable
-                focus-home terminal-restored? exit-hook-registered?])
+                focus-home terminal-restored? exit-hook-remover])
 
 (declare tui-request-render tui-stop set-focused-component!
          overlay-visible? overlay-handle process-input-buffer! tui-invalidate
          normalize-input-unit! trace-negotiation! trace-terminal-response!
-         overlay-restore-target ghost-restore! tui-release-focus!)
+         overlay-restore-target ghost-restore! tui-release-focus!
+         restore-on-exit! unregister-exit-hook! cleanup-failed-start!)
 
 (defn create-tui [terminal]
   (let [tui (map->TUI {:terminal (atom terminal)
@@ -211,7 +212,7 @@
                        ;; hook is a no-op after a normal stop
                        :terminal-restored? (atom true)
                        ;; the process hook is per TUI, not per start
-                       :exit-hook-registered? (atom false)})]
+                       :exit-hook-remover (atom nil)})]
     ;; Ghost-focus guard: every overlay removal is a swap! on this atom,
     ;; so the watch is the one chokepoint that cannot be bypassed by a
     ;; future removal path forgetting to restore focus (see
@@ -1891,6 +1892,18 @@
   ;; §6.1: no timer outlives the session it was armed in. Components may
   ;; still cancel their own ids afterwards — cancel! is idempotent.
   (timers/cancel-all!)
+  ;; Pending input-flush futures are session-scoped: do not let one wake and
+  ;; dispatch into a stopped TUI.
+  (clear-incomplete-flush! tui)
+  (clear-negotiation-timer! tui)
+  (clear-terminal-response-timer! tui)
+  ;; Listener/focus registrations belong to the session; a stopped TUI must
+  ;; not retain the mode state they close over.
+  (reset! (:input-listeners tui) [])
+  (reset! (:color-scheme-listeners tui) #{})
+  (when-some [home (:focus-home tui)] (reset! home nil))
+  (when (:focused-component tui)
+    (set-focused-component! tui nil))
   ;; pi: TuiAltScreen.dispose() clears pending flashes on close
   (tui-flash-dispose! tui))
 
@@ -2349,7 +2362,8 @@
               (terminal/write-output started "\r\n"))))
         (terminal/show-cursor! started)
         (terminal/stop! started)
-        (reset! (:terminal-restored? tui) true)))))
+        (reset! (:terminal-restored? tui) true)
+        (unregister-exit-hook! tui)))))
 
 (defn- launch-render-loop!
   "Start the render loop in a future under the crash guard both entry points
@@ -2370,7 +2384,7 @@
                                          (clojure.string/join "\n" (.getStackTrace t))
                                          "\n")))
                         (catch Exception _))
-                   (tui-stop tui))))))
+                   (cleanup-failed-start! tui))))))
 
 (defn- restore-step!
   "Run a best-effort exit restore step, swallowing failures: one
@@ -2402,9 +2416,35 @@
       (restore-step! #(terminal/stop! term))))
   nil)
 
+(defn- cleanup-failed-start!
+  [tui]
+  (tui-stop tui)
+  (restore-on-exit! tui)
+  (unregister-exit-hook! tui))
+
+(defn- unregister-exit-hook! [tui]
+  (hooks/remove-process-exit-hook! (:exit-hook-remover tui)))
+
 (defn- ensure-exit-hook! [tui]
-  (when (compare-and-set! (:exit-hook-registered? tui) false true)
-    (hooks/on-process-exit! #(restore-on-exit! tui)))
+  (when-not @(:exit-hook-remover tui)
+    (reset! (:exit-hook-remover tui)
+            (hooks/on-process-exit! #(restore-on-exit! tui))))
+  nil)
+
+(defn- start-tui-loops!
+  "Register the scheduler hooks, start the input/render loops, and request
+   the first frame."
+  [tui]
+  ;; §3.4 scheduler hook: dependency changes request a frame through here
+  ;; (ComponentFn's auto-run callback); cleared on stop so late watchers
+  ;; can't poke a dead loop. The reakt enqueue hook is the same idea one
+  ;; level down: a reaction dirtied with no frame requested yet wakes the
+  ;; parked loop to flush (its watchers then schedule the frame).
+  (component/register-frame-hook! tui #(tui-request-render tui))
+  (reakt/register-enqueue-hook! tui #(when-let [w (:waker tui)] (wake/wake! w)))
+  (start-input-reader tui)
+  (launch-render-loop! tui)
+  (tui-request-render tui)
   nil)
 
 (defn tui-start
@@ -2416,16 +2456,11 @@
   (reset! (:stopped? tui) false)
   (reset! (:terminal-restored? tui) false)
   (ensure-exit-hook! tui)
-  ;; §3.4 scheduler hook: dependency changes request a frame through here
-  ;; (ComponentFn's auto-run callback); cleared on stop so late watchers
-  ;; can't poke a dead loop. The reakt enqueue hook is the same idea one
-  ;; level down: a reaction dirtied with no frame requested yet wakes the
-  ;; parked loop to flush (its watchers then schedule the frame).
-  (component/register-frame-hook! tui #(tui-request-render tui))
-  (reakt/register-enqueue-hook! tui #(when-let [w (:waker tui)] (wake/wake! w)))
-  (start-input-reader tui)
-  (launch-render-loop! tui)
-  (tui-request-render tui)
+  (try
+    (start-tui-loops! tui)
+    (catch Throwable t
+      (cleanup-failed-start! tui)
+      (throw t)))
   ;; Block until a final stop is requested
   (loop []
     (when-not @(:stopped? tui)

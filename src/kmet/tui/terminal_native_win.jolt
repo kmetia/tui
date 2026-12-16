@@ -20,7 +20,8 @@
    at call time; the unit tests reach its pure helper directly. The
    bounded-read buffer, the env size fallback and the pending-queue helper
    live in kmet.tui.terminal."
-  (:require [kmet.tui.terminal-escape :as lib]
+  (:require [kmet.tui.hooks :as hooks]
+            [kmet.tui.terminal-escape :as lib]
             [kmet.tui.terminal :as term]
             [jolt.ffi :as ffi]))
 
@@ -357,10 +358,13 @@
 
 (defrecord WindowsTerminal [in-handle out-handle console-in? console-out?
                             running-ref saved-mode saved-codepage pending carry utf16-carry
-                            progress-interval-atom]
+                            progress-interval-atom shutdown-hook]
   term/ITerminal
   (start! [this _ _] (win-enable-raw! this))
-  (stop! [this] (win-shutdown! this))
+  (stop! [this]
+    (let [restored (win-shutdown! this)]
+      (hooks/remove-process-exit-hook! (:shutdown-hook this))
+      restored))
   (started? [this] (boolean @(:running-ref this)))
   (write-output [this s]
     (win-write-string! this s)
@@ -397,13 +401,11 @@
                                     :pending (atom [])
                                     :carry (atom [])
                                     :utf16-carry (atom nil)
-                                    :progress-interval-atom (atom nil)})]
+                                    :progress-interval-atom (atom nil)
+                                    :shutdown-hook (atom nil)})]
     ;; Classic failure mode: a crash in raw mode leaves the user's shell
-    ;; echo-less. The hook restores on process exit; stop! is the normal
-    ;; path and makes the hook a no-op (win-restore! clears the saved
-    ;; modes atomically through the record's monitor).
-    (try
-      (.addShutdownHook (Runtime/getRuntime)
-                        (Thread. (fn [] (try (win-shutdown! term) (catch Throwable _ nil)))))
-      (catch Throwable _ nil))
+    ;; echo-less. The hook restores on process exit; stop! removes it after
+    ;; restoring so suspend/resume does not accumulate hooks (win-restore!
+    ;; clears the saved modes atomically through the record's monitor).
+    (reset! (:shutdown-hook term) (hooks/on-process-exit! #(win-shutdown! term)))
     term))

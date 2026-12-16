@@ -6,6 +6,13 @@
   (:require [kmet.tui.protocols :as protocols]
             [kmet.tui.macros :refer [defcomponent]]))
 
+(defn- drop-lines-cache!
+  "Forget the render memo, so the dropped children's line vectors are not
+   retained until the next render (their components are gone)."
+  [c]
+  (when-let [cache (:lines-cache c)]
+    (reset! cache nil)))
+
 (defcomponent Container [children lines-cache]
   (render [_this width]
     ;; children always render (each at its own cache); the concatenation is
@@ -16,19 +23,16 @@
      (mapv (fn [c] (protocols/render c width)) @children)))
   ;; pi: no handleInput on containers — input routes via TUI focus
   (invalidate [_this] (doseq [c @children] (protocols/invalidate c)))
-  (dispose [_this] (doseq [c @children] (protocols/dispose c))))
+  (dispose [this]
+    (let [cs (vec @children)]
+      (doseq [c cs] (protocols/dispose c))
+      (reset! children [])
+      (drop-lines-cache! this))))
 
 (defn make-container
   ([] (map->Container {:children (atom []) :lines-cache (atom nil)}))
   ([children] (map->Container {:children (atom (vec children))
                                :lines-cache (atom nil)})))
-
-(defn- drop-lines-cache!
-  "Forget the render memo, so the dropped children's line vectors are not
-   retained until the next render (their components are gone)."
-  [c]
-  (when-let [cache (:lines-cache c)]
-    (reset! cache nil)))
 
 (defn container-children
   "Raw child components of CONTAINER."
@@ -41,7 +45,8 @@
 (defn container-set-children!
   "Replace all children at once (used for ordered insertion)."
   [c children]
-  (reset! (:children c) (vec children)))
+  (reset! (:children c) (vec children))
+  (drop-lines-cache! c))
 
 (defn container-replace-children!
   "Replace all children, disposing the ones dropped (children-first

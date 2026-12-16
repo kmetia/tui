@@ -52,8 +52,10 @@
     ;; disposed scroll-view must not fire a zombie render-request when the
     ;; pending hide-timer wakes (timers/cancel! is idempotent)
     (timers/cancel-atom! (:scrollbar-hide-timer-id-atom this))
+    (reset! (:request-render-fn-atom this) nil)
     (when-let [child @child-atom]
-      (protocols/dispose child))))
+      (protocols/dispose child)
+      (reset! child-atom nil))))
 
 ;; ─── Scrollbar state (pi: markScrollbarActivity / hideTransientScrollbar) ──
 
