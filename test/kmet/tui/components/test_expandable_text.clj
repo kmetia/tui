@@ -9,6 +9,16 @@
 (defn- render-plain [c width]
   (mapv u/strip-ansi-codes (core/render c width)))
 
+(t/deftest test-dispose-clears-inner-text-and-is-idempotent
+  (let [c (et/make-expandable-text (fn [] "collapsed") (fn [] "expanded"))]
+    (t/is (some? @(:text-comp c)))
+    (protocols/dispose c)
+    (t/is (nil? @(:text-comp c)) "dispose drops the inner Text reference")
+    (t/is (= [] (protocols/render c 20)) "a disposed component renders empty")
+    (t/is (nil? (protocols/invalidate c)) "invalidate is inert after dispose")
+    (protocols/dispose c)
+    (t/is (nil? @(:text-comp c)) "repeat dispose is a no-op")))
+
 (t/deftest test-collapsed-by-default
   (let [c (et/make-expandable-text (fn [] "collapsed") (fn [] "expanded"))]
     (t/is (some #(.contains % "collapsed") (render-plain c 40)))

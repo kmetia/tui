@@ -11,20 +11,25 @@
 
 (defcomponent ExpandableText [collapsed-fn expanded-fn expanded?-atom text-comp cache-atom]
   (render [this width]
-    (track! this width
-      (let [tc @text-comp]
+    (if-some [tc @text-comp]
+      (track! this width
         ;; The inner Text's text atom changes on set-expanded!/rebuild! —
         ;; read it explicitly (helper/protocol calls are not lexically
         ;; rewritten) so this cache invalidates on content switches.
         (r/tracked-deref (:text-atom tc))
-        (protocols/render tc width))))
+        (protocols/render tc width))
+      []))
   (invalidate [_this]
-    (protocols/invalidate @text-comp))
+    (when-some [tc @text-comp]
+      (protocols/invalidate tc)))
 
   (dispose [_this]
     ;; the inner Text renders inside this component (registering its own
     ;; track! watches) but is not a container child — dispose it explicitly
-    (protocols/dispose @text-comp)))
+    ;; and drop the reference so a retained record cannot pin it.
+    (when-some [tc @text-comp]
+      (reset! text-comp nil)
+      (protocols/dispose tc))))
 
 (defn make-expandable-text
   "Create an ExpandableText.
@@ -42,13 +47,22 @@
                                      padding-x padding-y))
     :cache-atom (atom nil)}))
 
+(defn- refresh-text!
+  "Re-render the inner Text from the current expansion state, if still live."
+  [comp]
+  (when-some [tc @(:text-comp comp)]
+    (text/text-set! tc
+                    ((if @(:expanded?-atom comp)
+                       (:expanded-fn comp)
+                       (:collapsed-fn comp)))))
+  nil)
+
 (defn expandable-text-set-expanded!
   "Set the expansion state, switching the displayed content (pi: setExpanded)."
   [comp expanded?]
   (when (not= (boolean expanded?) @(:expanded?-atom comp))
     (reset! (:expanded?-atom comp) (boolean expanded?))
-    (text/text-set! @(:text-comp comp)
-                    ((if expanded? (:expanded-fn comp) (:collapsed-fn comp)))))
+    (refresh-text! comp))
   nil)
 
 (defn expandable-text-get-expanded
@@ -61,8 +75,4 @@
    strings produced by the fns may have changed (theme changes: colors are
    pre-baked into the content)."
   [comp]
-  (text/text-set! @(:text-comp comp)
-                  ((if @(:expanded?-atom comp)
-                     (:expanded-fn comp)
-                     (:collapsed-fn comp))))
-  nil)
+  (refresh-text! comp))
