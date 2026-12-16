@@ -13,8 +13,10 @@ Package reference: [src/kmet/tui/tui.md](src/kmet/tui/tui.md).
     bb test
     jolt test
 
-The JVM suite uses `clojure -M:test`; the test alias uses the sibling
-`../hikap` and `../reakt` checkouts.
+The JVM test classpath is `clojure -M:test`; it opens a REPL, where you can
+require the test namespaces and run `clojure.test/run-tests`. There is no
+separate JVM test runner equivalent to the `bb`/`jolt` tasks.
+The test alias uses the sibling `../hikap` and `../reakt` checkouts.
 
 ## License
 
