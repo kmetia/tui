@@ -327,8 +327,9 @@
               (= c \/) (recur (inc i) (conj! toks [:tag (subs s i (inc i))]) true first-word?)
               (= c \=) (recur (inc i) (conj! toks [:operator (subs s i (inc i))]) true first-word?)
               (or (= c \") (= c \'))
-              (let [end (or (str/index-of s (str c) (inc i)) n)]
-                (recur (inc end) (conj! toks [:string (subs s i (inc end))])
+              (let [close (str/index-of s (str c) (inc i))
+                    end (if close (inc close) n)]
+                (recur end (conj! toks [:string (subs s i end)])
                        true first-word?))
               (contains? word-markup c)
               (let [end (scan-word-end s i word-markup)]

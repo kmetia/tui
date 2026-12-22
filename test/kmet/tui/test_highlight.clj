@@ -167,7 +167,12 @@
             [:tag "div"] [:tag ">"]]
            (toks "html" "<div class=\"x\">text</div>")))
   (t/is (= [[:comment "<!-- c -->"]] (toks "html" "<!-- c -->")))
-  (t/is (= [[:name "&amp;"]] (toks "html" "&amp;"))))
+  (t/is (= [[:name "&amp;"]] (toks "html" "&amp;")))
+  (t/is (= [[:tag "<"] [:tag "div"] [nil " "] [:attr "class"]
+            [:operator "="] [:string "\"x>"]]
+           (toks "html" "<div class=\"x>")))
+  (t/is (= [[:tag "<"] [:tag "a"] [:operator "="] [:string "'x>"]]
+           (toks "xml" "<a='x>"))))
 
 ;; ─── Diff ──────────────────────────────────────────────────────────────────
 
