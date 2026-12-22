@@ -877,18 +877,19 @@
     (when (and dir char)
       (let [result (if (= dir :forward)
                      (let [line (nth lines cl "") idx (clojure.string/index-of line (str char) cc)]
-                       (if (>= idx 0) [cl idx]
+                       (if idx [cl idx]
                            (loop [i (inc cl)]
                              (when (< i (count lines))
                                (let [li (nth lines i "") idx (clojure.string/index-of li (str char))]
-                                 (if (>= idx 0) [i idx] (recur (inc i))))))))
+                                 (if idx [i idx] (recur (inc i))))))))
                      (let [line (nth lines cl "")
-                           idx (if (<= cc 0) -1 (clojure.string/last-index-of line (str char) (dec cc)))]
-                       (if (>= idx 0) [cl idx]
+                           idx (when (pos? cc)
+                                 (clojure.string/last-index-of line (str char) (dec cc)))]
+                       (if idx [cl idx]
                            (loop [i (dec cl)]
                              (when (>= i 0)
                                (let [li (nth lines i "") idx (clojure.string/last-index-of li (str char))]
-                                 (if (>= idx 0) [i idx] (recur (dec i)))))))))]
+                                 (if idx [i idx] (recur (dec i)))))))))]
         (when result
           (swap! (:state-atom editor) assoc
                  :cursor-line (first result) :cursor-col (second result))
