@@ -2,7 +2,8 @@
   "Kitty terminal image protocol implementation.
    Port of @earendil-works/pi-tui terminal-image.ts. Generic protocol code —
    no app dependencies."
-  (:require [clojure.string :as str])
+  (:require [clojure.string :as str]
+            [kmet.tui.host :as host])
   (:import [java.util Base64]))
 
 ;; ─── Capability detection ─────────────────────────────────────────────────
@@ -23,6 +24,18 @@
       (= v "0") false
       :else nil)))
 
+(defn- getenv
+  "Read environment variable K live. On Jolt use the runtime's getenv rather
+   than System/getenv: capabilities are read while this namespace loads (the
+   built-in themes build with them), and a recorded env read makes Jolt's AOT
+   cache recompile this namespace and every dependent whenever a terminal
+   variable such as TMUX changes. The compiled artifact still evaluates this
+   read on every load, so the value stays current per process."
+  [k]
+  (if (host/jolt?)
+    ((requiring-resolve 'jolt.host/getenv) k)
+    (System/getenv k)))
+
 (defn detect-capabilities
   "Detect inline-image, hyperlink, and true-color support. The optional ENV
    is a lookup fn (a map works) — tests pass a synthetic environment. Under
@@ -30,7 +43,7 @@
    ending in -direct); an inherited COLORTERM cannot tell (pi #10618).
    KMET_TRUE_COLOR=1/0 overrides the detected value (pi: PI_TRUE_COLOR)."
   ([]
-   (detect-capabilities (fn [k] (System/getenv k))))
+   (detect-capabilities getenv))
   ([env]
    (let [term-program (some-> (env "TERM_PROGRAM") str/lower-case)
          term (some-> (env "TERM") str/lower-case)
