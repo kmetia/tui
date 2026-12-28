@@ -19,7 +19,7 @@
 
 ;; ansi-code-at lives in the ANSI-window-slicing section below; the
 ;; truncation walk reaches it through this declaration.
-(declare ansi-code-at)
+(declare ansi-code-at ansi-line-end-reset)
 
 (defn- ansi-sequence-end
   "End index (exclusive) of the ANSI escape sequence starting at index I of
@@ -294,6 +294,8 @@
 
 ;; ─── Truncation ─────────────────────────────────────────────────────────────
 
+(declare slice-with-width)
+
 (defn truncate-to-width
   "Truncate string to fit within max-width visible columns, appending
    ellipsis when truncated. Text that already fits within max-width is
@@ -324,41 +326,18 @@
            (pad-to
             (if-not (or (clojure.string/includes? s "\u001b[")
                         (clojure.string/includes? s "\u001b]"))
-              (let [sb (atom "")
-                    total (atom 0)
-                    n (count s)
-                    _ (loop [i 0]
-                        (when (and (< i n)
-                                   (<= (+ @total (unicode/char-width (unicode/code-point-at s i))) target))
-                          (let [cp (unicode/code-point-at s i)
-                                w (unicode/char-width cp)
-                                nchars (unicode/codepoint-len s i)]
-                            (swap! sb str (subs s i (+ i nchars)))
-                            (swap! total + w)
-                            (recur (+ i nchars)))))]
-                (str @sb ellipsis))
               (let [sb (StringBuilder.)
-                    n (count s)
-                    ;; ansi-code-at, not the raw matcher: it checks for ESC
-                    ;; before building a matcher, and Jolt takes its scanner
-                    ;; — the per-character matcher setup was the whole cost of
-                    ;; this walk on ANSI lines (pi: truncateFragmentToWidth).
-                    ansi-at (fn [i]
-                              (when-let [[code len] (ansi-code-at s i)]
-                                [code (+ i len)]))]
-                (loop [i 0 total 0 pending []]
-                  (if (or (>= i n) (>= total target))
-                    (str sb (active-osc-8-close (str sb)) ellipsis)
-                    (if-let [[code end] (ansi-at i)]
-                      (recur end total (conj pending code))
-                      (let [cp (unicode/code-point-at s i)
-                            w (unicode/char-width cp)
-                            nchars (unicode/codepoint-len s i)]
-                        (if (<= (+ total w) target)
-                          (do (.append sb (apply str pending))
-                              (.append sb (subs s i (+ i nchars)))
-                              (recur (+ i nchars) (+ total w) []))
-                          (str sb (active-osc-8-close (str sb)) ellipsis)))))))))))))))
+                    n (count s)]
+                (loop [i 0 total 0 prev-w 0]
+                  (if (>= i n)
+                    (str sb ellipsis)
+                    (let [{:keys [width end]} (unicode/grapheme-step s i n prev-w)]
+                      (if (<= (+ total width) target)
+                        (do (.append sb (subs s i end))
+                            (recur end (+ total width) width))
+                        (str sb ellipsis))))))
+              (let [text (:text (slice-with-width s 0 target :strict? true))]
+                (str text (active-osc-8-close text) ellipsis))))))))))
 
 ;; ─── Word wrapping ──────────────────────────────────────────────────────────
 
@@ -525,17 +504,23 @@
     (str sgr link)))
 
 (defn- split-pieces
-  "Slice WORD every PER characters, prefixing every piece with ACTIVE (the
-   wrap's active SGR/hyperlink state). The shape for a run whose
-   per-code-point width is constant: no code point is ever split, and every
-   piece starts a fresh line, so it re-opens the state (pi: breakLongWord
-   starts each piece with getActiveCodes()). [WORD] for an empty word."
-  [word per active]
+  "Slice WORD every PER characters, prefixing every piece with the wrap's
+   active SGR/hyperlink state and closing non-final pieces with the line-end
+   reset. The shape for a run whose per-code-point width is constant: no code
+   point is ever split, and every piece starts a fresh line, so it re-opens
+   the state (pi: breakLongWord starts each piece with getActiveCodes()).
+   [WORD] for an empty word."
+  [word per st]
   (let [n (count word)]
     (if (zero? n)
       [word]
-      (vec (map (fn [i] (str active (subs word i (min n (+ i per)))))
-                (range 0 n per))))))
+      (let [active (ansi-active-codes st)
+            reset (ansi-line-end-reset st)
+            pieces (mapv (fn [i] (str active (subs word i (min n (+ i per)))))
+                         (range 0 n per))]
+        (if (or (empty? reset) (= 1 (count pieces)))
+          pieces
+          (conj (mapv #(str % reset) (butlast pieces)) (peek pieces)))))))
 
 (defn- uniform-word-width
   "Per-code-point visible width WORD has throughout when every code point is
@@ -554,35 +539,36 @@
          (not (re-find plain-control-re word))) 1))
 
 (defn- walk-pieces
-  "Slice WORD into pieces of at most MAX-WIDTH visible columns one code point
-   at a time — the fallback for a word with wide *and* narrow code points, an
-   astral code point, or an embedded ANSI code. CODES? tells whether WORD may
-   contain ANSI codes; when it cannot, the active state is read once and no
-   per-piece code scan runs."
+  "Slice WORD into pieces of at most MAX-WIDTH visible columns one grapheme
+   cluster at a time — the fallback for a word with wide *and* narrow code
+   points, an astral code point, or an embedded ANSI code. CODES? tells
+   whether WORD may contain ANSI codes; when it cannot, the active state is
+   read once and no per-piece code scan runs."
   [word max-width st codes?]
   (let [n (count word)
         active (when-not codes? (ansi-active-codes st))]
-    (loop [i 0 pieces []]
+    (loop [i 0, pieces [], prev-w 0]
       (if (>= i n)
         (if (seq pieces) pieces [word])
         (let [active-before (or active (ansi-active-codes st))
-              stop (loop [j i total 0]
-                     (if (>= j n)
-                       j
-                       (if-let [[_ clen] (and codes? (= \u001b (nth word j))
-                                              (ansi-code-at word j))]
-                         (recur (+ j clen) total)
-                         (let [cp (unicode/code-point-at word j)
-                               w (unicode/char-width cp)
-                               nchars (unicode/codepoint-len word j)]
-                           ;; Stop only once the piece has visible content —
-                           ;; never emit an empty piece (e.g. a styled word
-                           ;; starting with a 2-wide char at max-width 1).
-                           (if (and (pos? total) (> (+ total w) max-width))
-                             j
-                             (recur (+ j nchars) (+ total w)))))))]
+              [stop last-w]
+              (loop [j i, total 0, pw prev-w, last-w prev-w]
+                (if (>= j n)
+                  [j last-w]
+                  (if-let [[_ clen] (and codes? (= 27 (int (nth word j)))
+                                         (ansi-code-at word j))]
+                    (recur (+ j clen) total pw last-w)
+                    (let [{:keys [width end]} (unicode/grapheme-step word j n pw)]
+                      (if (and (pos? total) (> (+ total width) max-width))
+                        [j last-w]
+                        (recur end (+ total width) width width))))))]
           (when codes? (ansi-process-range! st word i stop))
-          (recur stop (conj pieces (str active-before (subs word i stop)))))))))
+          (let [piece (str active-before (subs word i stop))]
+            (recur stop
+                   (conj pieces (if (< stop n)
+                                  (str piece (ansi-line-end-reset st))
+                                  piece))
+                   last-w)))))))
 
 (defn- split-long-word
   "Split WORD (longer than max-width) into pieces of at most max-width
@@ -608,79 +594,167 @@
     ;; per-call re-pattern + regex chunk (~56 µs on jolt); plain subs
     ;; slicing is ~4 µs there and ~2x faster on bb too.
     (not (re-find #"[^\u0020-\u007e]" word))
-    (split-pieces word max-width (ansi-active-codes st))
+    (split-pieces word max-width st)
 
     ;; No code inside: the tracker cannot change, so only the cuts matter.
     (not (str/includes? word "\u001b"))
     (if-let [w (uniform-word-width word)]
       (split-pieces word
                     (max 1 (if (= 2 w) (quot max-width 2) max-width))
-                    (ansi-active-codes st))
+                    st)
       (walk-pieces word max-width st false))
 
     :else (walk-pieces word max-width st true)))
 
+(defn- wrap-line-tokens
+  "Split LINE into wrapping tokens: :text, :width and :whitespace?. ANSI
+   escapes attach to the next visible grapheme (or the previous token at the
+   end of the line), runs of spaces form whitespace tokens and other
+   graphemes form word tokens."
+  [line]
+  (let [n (count line)
+        tokens (volatile! [])
+        sb (StringBuilder.)
+        pending (StringBuilder.)
+        kind (volatile! nil)
+        flush! (fn []
+                 (when (pos? (.length sb))
+                   (let [text (str sb)]
+                     (vswap! tokens conj
+                             {:text text
+                              :width (visible-width text)
+                              :whitespace? (= @kind :space)})
+                     (.setLength sb 0)
+                     (vreset! kind nil))))]
+    (loop [i 0]
+      (if (>= i n)
+        (do
+          (let [p (str pending)]
+            (when (pos? (count p))
+              (cond
+                (pos? (.length sb)) (.append sb p)
+                (seq @tokens)
+                (vswap! tokens (fn [ts] (update-in ts [(dec (count ts)) :text] str p)))
+                :else (.append sb p))))
+          (flush!)
+          @tokens)
+        (if-let [[code len] (ansi-code-at line i)]
+          (do (.append pending code)
+              (recur (+ i len)))
+          (let [{:keys [end]} (unicode/grapheme-step line i n)
+                seg (subs line i end)
+                k (if (= seg " ") :space :word)]
+            (when (and @kind (not= @kind k))
+              (flush!))
+            (when (pos? (.length pending))
+              (.append sb (str pending))
+              (.setLength pending 0))
+            (vreset! kind k)
+            (.append sb seg)
+            (recur end)))))))
+
+(defn- trim-line-end
+  "Remove trailing whitespace from LINE while keeping ANSI sequences that
+   follow the last non-whitespace grapheme (pi: trimEnd after wrapping)."
+  [line]
+  (let [n (count line)]
+    (loop [i 0, cut 0]
+      (if (>= i n)
+        (let [suffix (subs line cut)]
+          (if (str/includes? suffix "\u001b")
+            (str (subs line 0 cut) (apply str (ansi-codes-scan suffix)))
+            (subs line 0 cut)))
+        (if-let [[_ clen] (ansi-code-at line i)]
+          (recur (+ i clen) cut)
+          (let [{:keys [end]} (unicode/grapheme-step line i n)
+                seg (subs line i end)]
+            (recur end (if (str/blank? seg) cut end))))))))
+
+(defn- ansi-line-end-reset
+  "Line-end reset for attributes that must not bleed into padding (pi:
+   AnsiCodeTracker.getLineEndReset)."
+  [st]
+  (let [{:keys [underline strikethrough hyperlink hyperlink-term]} @st]
+    (str (when underline "\u001b[24m")
+         (when strikethrough "\u001b[29m")
+         (when hyperlink (str "\u001b]8;;" (or hyperlink-term "\u0007"))))))
+
 (defn- wrap-single-line
   "Wrap a single line (no internal newlines) to max-width visible columns.
-   Returns a vector of lines, each without trailing newlines.
-   ANSI escape codes are preserved; the active SGR/hyperlink state is
-   re-emitted at every line break so wrapped continuations keep their
-   style (pi: wrapSingleLine + AnsiCodeTracker). Long unbreakable words
-   are broken across lines, never clipped."
+   Returns a vector of lines, each without trailing newlines. ANSI escape
+   codes are preserved; the active SGR/hyperlink state is re-emitted at every
+   line break so wrapped continuations keep their style, and line-end resets
+   stop underline/strikethrough/hyperlink styling bleeding into padding (pi:
+   wrapSingleLine + AnsiCodeTracker). Long unbreakable words are broken
+   across lines, never clipped. Wrapped lines fill up to MAX-WIDTH, drop
+   whitespace at breaks and trim trailing whitespace."
   [line max-width]
   (if (or (empty? line) (<= max-width 0))
     [""]
     (let [clean (strip-ansi line)]
       (if (<= (visible-width-plain clean) max-width)
         [line]
-        (let [words ;; NOTE (jolt perf): was (str/split line #"(?<=\s)" -1).
-              ;; jolt's irregex is pathological on lookbehind (~14 ms for a
-              ;; 540-char line vs 0.03 ms on bb — 500x); re-seq with
-              ;; #"\S*\s|\S+$" segments identically (pinned across a
-              ;; plain/styled/tab/newline/unicode-ws corpus on both hosts)
-              ;; at ~0.07 ms on jolt, and is also faster on bb. The only
-              ;; difference — split's trailing [""] — is a no-op in the
-              ;; loop below (a zero-width word either appends or flushes an
-              ;; empty sb that the final flush drops; brute-forced equal
-              ;; over widths 1..80, plain and ANSI-styled).
-              (or (re-seq #"\S*\s|\S+$" line) [line])
+        (let [tokens (wrap-line-tokens line)
               st (atom (make-ansi-state))
               result (volatile! [])
               sb (StringBuilder.)
-              cur-w (volatile! 0)]
-          (doseq [w words]
-            (let [ww (if (re-find #"[^\u0020-\u007e]" w) (visible-width w) (count w))
-                  lw @cur-w
-                  sep (if (zero? lw) 0 1)]
-              (if (<= (+ lw sep ww) max-width)
-                (do (.append sb w)
-                    (vswap! cur-w + ww))
+              cur-w (volatile! 0)
+              break! (fn []
+                       (vswap! result conj
+                               (str (trim-line-end (str sb))
+                                    (ansi-line-end-reset st)))
+                       (.setLength sb 0)
+                       (vreset! cur-w 0))]
+          (doseq [{:keys [text width whitespace?]} tokens]
+            (let [lw @cur-w]
+              (cond
+                ;; Word wider than a line breaks across lines on its own.
+                (and (not whitespace?) (> width max-width))
                 (do
-                  (when (pos? @cur-w)
-                    (vswap! result conj (str sb)))
-                  (if (<= ww max-width)
-                    (do (.setLength sb 0)
-                        ;; new line starts with the state left by the words
-                        ;; flushed above (pi: tracker.getActiveCodes() + token)
-                        (.append sb (ansi-active-codes st))
-                        (.append sb w)
-                        (vreset! cur-w ww))
-                    (let [pieces (split-long-word w max-width st)
-                          last-p (or (last pieces) "")]
-                      (doseq [p (butlast pieces)]
-                        (vswap! result conj p))
+                  (when (pos? lw) (break!))
+                  (let [pieces (split-long-word text max-width st)
+                        last-p (or (last pieces) "")]
+                    (doseq [p (butlast pieces)]
+                      (vswap! result conj p))
+                    (.setLength sb 0)
+                    (.append sb last-p)
+                    (vreset! cur-w (visible-width last-p))))
+
+                ;; Whitespace that does not fit is dropped; ANSI codes it
+                ;; carries stay on the line so styles close there.
+                (and whitespace? (> (+ lw width) max-width))
+                (let [codes (if (str/includes? text "\u001b")
+                              (ansi-codes-scan text)
+                              [])]
+                  (ansi-process-text! st text)
+                  (if (pos? lw)
+                    (do
+                      (doseq [code codes] (.append sb code))
+                      (break!)
+                      (.append sb (ansi-active-codes st)))
+                    (do
                       (.setLength sb 0)
-                      (.append sb last-p)
-                      (vreset! cur-w (if (re-find #"[^\u0020-\u007e]" last-p)
-                                       (visible-width last-p)
-                                       (count last-p))))))))
-            (ansi-process-text! st w))
-          ;; Flush any pending content — including zero-width styled lines
-          ;; (e.g. a blank input line with a cross-line style prefix, pi:
-          ;; wrapSingleLine returns the prefix-only line)
-          (if (pos? (.length sb))
-            (conj @result (str sb))
-            @result))))))
+                      (.append sb (ansi-active-codes st)))))
+
+                ;; A word that does not fit starts a new line.
+                (> (+ lw width) max-width)
+                (do
+                  (break!)
+                  (.append sb (ansi-active-codes st))
+                  (.append sb text)
+                  (vreset! cur-w width)
+                  (ansi-process-text! st text))
+
+                :else
+                (do
+                  (.append sb text)
+                  (vswap! cur-w + width)
+                  (ansi-process-text! st text)))))
+          (let [tail (trim-line-end (str sb))]
+            (cond
+              (pos? (.length sb)) (conj @result tail)
+              (seq @result) @result
+              :else [""])))))))
 
 (defn wrap-text-with-ansi
   "Word wrap preserving ANSI escape codes.
@@ -739,20 +813,18 @@
   [text start-col length & {:keys [strict?] :or {strict? false}}]
   (let [s (if (string? text) text (str text))
         n (count s)]
-    (loop [i 0 col 0 result []]
+    (loop [i 0 col 0 result [] prev-w 0]
       (if (>= i n)
         (apply str result)
-        (let [cp (unicode/code-point-at s i)
-              w (unicode/char-width cp)
-              nchars (unicode/codepoint-len s i)
-              char-str (subs s i (+ i nchars))]
+        (let [{:keys [width end]} (unicode/grapheme-step s i n prev-w)
+              char-str (subs s i end)]
           (if (>= col (+ start-col length))
             (apply str result)
             (if (>= col start-col)
-              (if (and strict? (> (+ col w) (+ start-col length)))
+              (if (and strict? (> (+ col width) (+ start-col length)))
                 (apply str result)
-                (recur (+ i nchars) (+ col w) (conj result char-str)))
-              (recur (+ i nchars) (+ col w) result))))))))
+                (recur end (+ col width) (conj result char-str) width))
+              (recur end (+ col width) result width))))))))
 
 ;; ─── ANSI-aware window slicing ──────────────────────────────────────────────
 

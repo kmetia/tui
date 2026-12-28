@@ -426,16 +426,16 @@
   ;; Long cells wrap inside their column
   (let [m (md/make-markdown "| name |\n|------|\n| a very long cell that wraps |" :padding-x 0)
         lines (mapv strip-ansi (core/render m 20))]
-    (t/is (some #(.contains % "a very long") lines))
-    (t/is (some #(.contains % "cell that") lines))))
+    (t/is (some #(.contains % "a very long cell") lines))
+    (t/is (some #(.contains % "that wraps") lines))))
 
 (t/deftest test-markdown-table-header-wrap
   ;; Long header cells wrap, staying bold
   (let [m (md/make-markdown "| a very long header |\n|--------------------|\n| x |" :padding-x 0)
         lines (mapv strip-ansi (core/render m 16))
         with-ansi (core/render m 16)]
-    (t/is (some #(.contains % "a very") lines))
-    (t/is (some #(.contains % "long header") lines))
+    (t/is (some #(.contains % "a very long") lines))
+    (t/is (some #(.contains % "header") lines))
     (t/is (some #(.contains % "\u001b[1m") with-ansi))))
 
 (t/deftest test-markdown-table-cell-formatting
@@ -731,8 +731,7 @@
         lines (mapv strip-ansi (core/render m 20))]
     (t/is (some #(.contains % "    • this nested") lines))
     (t/is (some #(.contains % "      item is very") lines))
-    (t/is (some #(.contains % "      long and") lines))
-    (t/is (some #(.contains % "      wraps") lines))))
+    (t/is (some #(.contains % "      long and wraps") lines))))
 
 ;; ─── Misc block rendering ──────────────────────────────────────────────────
 

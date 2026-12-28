@@ -71,6 +71,33 @@
   (t/is (= 1 (u/visible-width "m\u0301")))
   (t/is (= 2 (u/visible-width "\u0023\ufe0f\u20e3")) "keycap sequence is 2 columns"))
 
+(t/deftest wrap-line-width-and-whitespace
+  (let [text (str "Referrer Google Play services ↗️ Google Play SDK index ↗️ "
+                  "All Play libraries ⤵️ Tools &amp; resources Tools for publishing,")]
+    (t/is (= ["Referrer Google Play services ↗️ Google"
+              "Play SDK index ↗️ All Play libraries ⤵️"
+              "Tools &amp; resources Tools for publishing,"]
+             (u/wrap-text-with-ansi text 43))
+          "a line that exactly fits max-width keeps its final word")
+    (t/is (= ["AAAA bold" "next word"]
+             (u/wrap-text-with-ansi "AAAA bold next word" 9))))
+  (t/is (= ["hello" "world"] (u/wrap-text-with-ansi "hello world" 5))))
+
+(t/deftest wrap-line-end-resets
+  (t/is (= ["aaa\u001b[9m\u001b[29m"
+            "\u001b[9mabcdefghi\u001b[29m"
+            "\u001b[9mj\u001b[29m"]
+           (u/wrap-text-with-ansi "aaa\u001b[9m    abcdefghij\u001b[29m" 9))
+        "strikethrough closes before the wrap and reopens on each piece")
+  (t/is (= ["aaaa \u001b[1mbold\u001b[22m" "next word"]
+           (u/wrap-text-with-ansi "aaaa \u001b[1mbold\u001b[22m next word" 9))
+        "a closing code stays on the wrapped line"))
+
+(t/deftest truncate-and-slice-vs16-grapheme-widths
+  (t/is (= 2 (u/visible-width "↗️")))
+  (t/is (= "↗️" (u/truncate-to-width "↗️abc" 2 "")))
+  (t/is (= "↗️" (u/slice-by-column "↗️abc" 0 2))))
+
 (t/deftest fast-path-agrees-with-the-walker
   (t/testing "the hand-picked cases"
     (doseq [s (concat boring-corpus complex-corpus ["" " " "\t" "\n"])]
