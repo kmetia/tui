@@ -452,14 +452,15 @@
   "A non-record object that plausibly dispatches as an IComponent — a
   reified or deftype'd component spliced into a tree by host code (the
   ui-custom dialog wrapper, widget factories). Best-effort by necessity:
-  bb's satisfies? can return false for reifies created in other
-  evaluation contexts even though method dispatch works on them (the
-  documented SCI gotcha), and the protocol method table misses those
-  too — so both signals are OR-ed and anything slipping past still
-  fails LOUDLY in the engine instead of corrupting a render pass."
+  satisfies-protocol? covers class implementors and SCI records whose host
+  protocol methods live in metadata; the protocol method table covers
+  reifies created in another SCI evaluation context, whose satisfies? can
+  be false even though method dispatch works (the documented SCI gotcha).
+  Both signals are OR-ed and anything slipping past still fails LOUDLY in
+  the engine instead of corrupting a render pass."
   [node]
   (try
-    (or (satisfies? protocols/IComponent node)
+    (or (protocols/satisfies-protocol? protocols/IComponent node)
         (contains? (methods protocols/render) (class node)))
     (catch Exception _ false)))
 

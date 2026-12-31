@@ -36,11 +36,11 @@
   `extend-type` rebinds the protocol var to a new map carrying the added
   impls. Babashka and Jolt extend in place, so a snapshot stays live there;
   on the JVM it does not, and `(satisfies? kmet.tui.core/IComponent x)` then
-  answers false for every impl registered after this namespace loaded —
-  extension components (SCI `extend`s their record classes) and components
-  that extend a protocol later in the load order (SettingsList/Input and the
-  dialogs extending IFocusable). `alter-var-root` notifies var watches, so
-  the re-export tracks each extension."
+  answers false for every class impl registered after this namespace loaded
+  (components that extend a protocol later in the load order — SettingsList/
+  Input and the dialogs extending IFocusable). SCI extension components use
+  the protocol's metadata path instead of host `extend`. `alter-var-root`
+  notifies var watches, so the re-export tracks each host extension."
   [alias protocol]
   (add-watch protocol ::follow
              (fn [_ _ _ new] (alter-var-root alias (constantly new)))))
@@ -493,19 +493,19 @@
    both sides. Modality is not this fn's business - dispatch-input!
    enforces who holds input.
 
-   satisfies? is sound here by construction: everything focusable is a
-   defcomponent record (editor, dock selectors, overlay dialogs), and the
+   satisfies-protocol? covers class implementations and SCI records whose
+   IFocusable implementation lives in metadata; everything else focusable is
+   a defcomponent record (editor, dock selectors, overlay dialogs), and the
    one entry point for foreign components - normalize-custom-component -
-   admits only records, duck-typed maps (wrapped in an adapter record)
-   and trees, rejecting reifies whose satisfies? could lie under bb. If
-   that ever loosens, flip this to probe-and-call like
+   admits only records, duck-typed maps (wrapped in an adapter record) and
+   trees. If that ever loosens, flip this to probe-and-call like
    dispose-dialog-component!."
   [tui component]
   (let [prev @(:focused-component tui)]
-    (when (satisfies? IFocusable prev)
+    (when (protocols/satisfies-protocol? protocols/IFocusable prev)
       (set-focused! prev false))
     (reset! (:focused-component tui) component)
-    (when (satisfies? IFocusable component)
+    (when (protocols/satisfies-protocol? protocols/IFocusable component)
       (set-focused! component true))))
 
 ;; ─── OverlayHandle (pi: OverlayHandle) ─────────────────────────────────────
@@ -2529,23 +2529,23 @@
 ;; implements it (custom editors from extensions), else the field-based fn
 ;; (Editor-shaped records). `ed` avoids shadowing the `editor` ns alias.
 (defn editor-set-text! [ed text]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-set-text! ed text)
     (editor/editor-set-text! ed text)))
 (defn editor-get-text [ed]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-get-text ed)
     (editor/editor-get-text ed)))
 (defn editor-set-on-submit! [ed f]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-set-on-submit! ed f)
     (editor/editor-set-on-submit! ed f)))
 (defn editor-set-on-change! [ed f]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-set-on-change! ed f)
     (editor/editor-set-on-change! ed f)))
 (defn editor-get-expanded-text [ed]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-get-expanded-text ed)
     (editor/editor-get-expanded-text ed)))
 
@@ -2578,22 +2578,22 @@
   nil)
 
 (defn editor-set-autocomplete-provider! [ed provider]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-set-autocomplete-provider! ed provider)
     (editor/editor-set-autocomplete-provider! ed provider)))
 (defn editor-set-autocomplete-max-visible! [ed n]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-set-autocomplete-max-visible! ed n)
     (editor/editor-set-autocomplete-max-visible! ed n)))
 (defn editor-set-padding-x! [ed n]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-set-padding-x! ed n)
     (editor/editor-set-padding-x! ed n)))
 (defn editor-insert-text-at-cursor! [ed text]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-insert-text-at-cursor! ed text)
     (editor/editor-insert-text-at-cursor! ed text)))
 (defn editor-add-to-history! [ed text]
-  (if (satisfies? protocols/IEditorComponent ed)
+  (if (protocols/satisfies-protocol? protocols/IEditorComponent ed)
     (protocols/editor-add-to-history! ed text)
     (editor/editor-push-history! ed text)))

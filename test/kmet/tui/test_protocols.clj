@@ -103,3 +103,37 @@
           (remove-watch memo ::count))))
     (t/testing "no memo atom still renders (it just never memoizes)"
       (t/is (= ["a"] (protocols/cached-lines nil [10] [["a"]]))))))
+
+(defprotocol PlainProtocol
+  (plain [this]))
+
+(defrecord MetadataComponent [])
+
+(defn- metadata-component []
+  (with-meta (->MetadataComponent)
+    {'kmet.tui.protocols/render (fn [_ width] [(str "w" width)])
+     'kmet.tui.protocols/handle-input (fn [_ _] nil)
+     'kmet.tui.protocols/invalidate (fn [_] nil)
+     'kmet.tui.protocols/dispose (fn [_] nil)}))
+
+(t/deftest test-satisfies-protocol?
+  (let [c (metadata-component)
+        other (->MetadataComponent)
+        text-comp (text/make-text "hi" 0 0)
+        plain (with-meta (->MetadataComponent)
+                {'kmet.tui.test-protocols/plain (fn [_] :plain)})]
+    (t/is (protocols/satisfies-protocol? protocols/IComponent c)
+          "metadata implementation satisfies")
+    (t/is (protocols/satisfies-protocol? protocols/IComponent text-comp)
+          "class implementation satisfies")
+    (t/is (not (protocols/satisfies-protocol? protocols/IComponent other))
+          "a record without metadata methods does not satisfy")
+    (t/is (not (protocols/satisfies-protocol? PlainProtocol plain))
+          "a protocol without :extend-via-metadata ignores metadata entries")
+    (t/is (not (satisfies? protocols/IComponent c))
+          "clojure.core/satisfies? stays false for metadata implementations")))
+
+(t/deftest test-extend-via-metadata-dispatch
+  (let [c (metadata-component)]
+    (t/is (= ["w80"] (protocols/render c 80)))
+    (t/is (= ["w80"] (protocols/render-all [c] 80)))))

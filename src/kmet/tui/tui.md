@@ -727,10 +727,12 @@ package README. TUI lifecycle specifics:
   ticker invalidating forever.
 - Trees compiled outside a mount are disposed by their holder via
   `hikap/dispose-tree!` — see §2.7.
-- Do NOT branch on `(satisfies? SomeProto reify)` under Babashka/SCI —
-  satisfies? can return false for sci reify instances. Dispatch through the
-  protocol's multimethod instead; this is how extension dialog/widget
-  disposal routes.
+- Do NOT branch on plain `(satisfies? SomeProto reify)` under
+  Babashka/SCI — satisfies? can return false for sci reify instances. Use
+  `kmet.tui.protocols/satisfies-protocol?` for extension-facing protocols
+  (class implementations plus metadata-encoded SCI records); for reifies,
+  dispatch through the protocol's multimethod or probe-and-call; this is how
+  extension dialog/widget disposal routes.
 
 ### 5.2 Local state — with-let
 
@@ -1209,6 +1211,13 @@ a backend supplies only its platform primitives (`kmet.tui.terminal-jline`,
 
 Notes:
 
+- Extension-facing protocols (`IComponent`, `IFocusable`, `IEditorComponent`,
+  `kmet.tui.autocomplete/AutocompleteProvider`) set
+  `:extend-via-metadata true`. SCI records implementing a host protocol from
+  an extension carry the method fns in record metadata, so direct host
+  protocol calls work; host code branching on implementation uses
+  `protocols/satisfies-protocol?`, not `clojure.core/satisfies?` (which stays
+  false for metadata implementations).
 - Components needing extra protocols (e.g. IFocusable) use a separate
   `extend-type` form after the `defcomponent`.
 - Message-style components carry their kind as DATA: `defcomponent`
@@ -1872,9 +1881,11 @@ the analysis is not redone:
   (§2.4/§2.5/§5.2).
 - **The hiccup/headers/vdom tuple machinery** — the transferable part was
   the unchanged-tree isolation (§2.3), not the encoding.
-- **`extend-via-metadata` protocol dispatch** — foreign components are
-  handled by stamps, duck typing and the `ui-custom` adapter (§2.1)
-  without the SCI risk.
+- **`extend-via-metadata` protocol dispatch for foreign components** —
+  still not used to classify foreign components; those are handled by
+  stamps, duck typing and the `ui-custom` adapter (§2.1). The
+  extension-facing protocols set `:extend-via-metadata true` so SCI records
+  implementing a host protocol dispatch directly from host code (§8).
 - **`adopt`** (stamping a spliced foreign record so reconcile owns
   it) **— rejected**: `parse-node` classifies every record as `::record`
   regardless of `:dsl/meta`, so a body-spliced stamped record never matches

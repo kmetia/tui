@@ -15,6 +15,7 @@
 (defrecord AutocompleteItem [value label description])
 
 (defprotocol AutocompleteProvider
+  :extend-via-metadata true
   (get-suggestions
     [this lines cursor-line cursor-col opts]
     "Return suggestions for the current text/cursor position, or nil when

@@ -2,6 +2,21 @@
   "Protocols for the TUI component system.
    Extracted from core.clj to avoid circular dependencies.")
 
+(defn satisfies-protocol?
+  "True when X implements PROTOCOL either through its class or through
+   :extend-via-metadata method entries in (meta X). clojure.core/satisfies?
+   only checks class/protocol extension and stays false for metadata
+   implementations, including SCI records implementing a host protocol."
+  [protocol x]
+  (boolean
+   (or (clojure.core/satisfies? protocol x)
+       (and (:extend-via-metadata protocol)
+            (let [m (meta x)
+                  pns (some-> protocol :var meta :ns str)]
+              (and m pns
+                   (some #(contains? m (symbol pns (name %)))
+                         (keys (:sigs protocol)))))))))
+
 (defprotocol IComponent
   "Component interface (pi: Component). Implement render/handle-input/
    invalidate/dispose. Records may optionally carry a :wants-key-release?
@@ -9,6 +24,7 @@
    delivered to handle-input (filtered otherwise). kmet does not request
    event types (kmet.tui.terminal-escape/DESIRED-KITTY-FLAGS), so this only has an
    effect on terminals that report releases anyway."
+  :extend-via-metadata true
   (render [this width] "Render component to lines (seq of strings)")
   (handle-input [this data] "Handle keyboard input")
   (invalidate [this] "Clear cached render state")
@@ -124,6 +140,7 @@
         (try (dispose component) (catch Exception _))))))
 
 (defprotocol IFocusable
+  :extend-via-metadata true
   (focused [this])
   (set-focused! [this val]))
 
@@ -133,6 +150,7 @@
    extensions can provide alternative editor implementations (vim/emacs
    modes etc.). Callbacks and appearance that pi exposes as properties
    (onSubmit/onChange/borderColor) remain duck-typed record fields."
+  :extend-via-metadata true
   (editor-get-text [this] "Current text content (paste markers unexpanded)")
   (editor-set-text! [this text] "Replace the full text")
   (editor-get-expanded-text [this] "Text with paste markers expanded; falls back to plain text")
